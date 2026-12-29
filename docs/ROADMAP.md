@@ -9,19 +9,21 @@ table agreed in phase 0.
 - Order by edited, created or title, for everything or per folder (3), and by hand (4).
 - Pin (5), search (6), recently deleted for 30 days (9), duplicate, move and select all (11).
 - Basic Markdown (12) and the button between formatted and source (13).
+- Edit on the formatted text (14) and task lists (15), brought forward from v0.3.0: the same
+  editor does both.
+- Undo per note while the app is open.
 - Settings (theme, English or Spanish), About, icon and local certificate.
 
 ## v0.2.0 — History
 
-- Undo and redo per note. They survive changing notes and quitting the app (23).
+- Undo and redo per note also survive quitting the app (23).
 - Automatic versions (24). See the changes, copy a part or restore everything (25).
 - Keep them for 1 day, 1 week (default), 2 weeks or 1 month (26).
 - Restoring also saves what was there, so it can be undone.
 
 ## v0.3.0 — Full Markdown
 
-- Edit on the formatted text; the syntax shows only at the cursor (14).
-- Task lists (15), tables (16), code with color (17), `/` menu (20), word count (22).
+- Tables (16), code with color (17), `/` menu (20), word count (22).
 
 ## v0.4.0 — Connect
 
