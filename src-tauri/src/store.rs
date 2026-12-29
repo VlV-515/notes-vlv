@@ -320,7 +320,10 @@ impl Store {
         let within = inside(&self.folders()?, id);
         let tx = self.conn.transaction()?;
         for folder in within {
-            tx.execute("UPDATE notes SET deleted = ?2, pinned = 0 WHERE folder = ?1 AND deleted IS NULL", params![folder, now()])?;
+            tx.execute(
+                "UPDATE notes SET deleted = ?2, pinned = 0 WHERE folder = ?1 AND deleted IS NULL",
+                params![folder, now()],
+            )?;
         }
         tx.execute("DELETE FROM folders WHERE id = ?1", [id])?;
         Ok(tx.commit()?)
@@ -403,7 +406,10 @@ mod tests {
         let id = add(&store, &Place::All, "# Garden\nLavender");
         drop(store);
         let note = Store::open(dir.path()).unwrap().note(&id).unwrap();
-        assert_eq!((note.text.as_str(), note.row.title.as_str(), note.row.preview.as_str()), ("# Garden\nLavender", "Garden", "Lavender"));
+        assert_eq!(
+            (note.text.as_str(), note.row.title.as_str(), note.row.preview.as_str()),
+            ("# Garden\nLavender", "Garden", "Lavender")
+        );
     }
 
     #[test]
