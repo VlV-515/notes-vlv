@@ -1,11 +1,12 @@
 //! The menu bar of macOS while the app is in front. What is not of the system goes to the
-//! interface as an event, except quitting.
+//! interface as an event. The icon in the menu bar uses the same actions.
 
+use crate::macos::quick;
 use crate::models::Language;
 use crate::{MAIN, show};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
     let t = |english: &'static str, spanish: &'static str| if language == Language::Spanish { spanish } else { english };
@@ -35,7 +36,12 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
             &item("new-note", t("New Note", "Nota nueva"), "Cmd+N")?,
             &item("new-folder", t("New Folder", "Carpeta nueva"), "Cmd+Shift+N")?,
             &line()?,
+            &item("quick", t("Quick Note", "Nota rápida"), "")?,
             &item("duplicate", t("Duplicate Note", "Duplicar nota"), "Cmd+D")?,
+            &line()?,
+            &item("import", t("Import…", "Importar…"), "Cmd+Shift+I")?,
+            &item("export", t("Export…", "Exportar…"), "Cmd+Shift+E")?,
+            &item("print", t("Print or Save as PDF…", "Imprimir o guardar como PDF…"), "Cmd+P")?,
             &line()?,
             &PredefinedMenuItem::close_window(app, Some(t("Close Window", "Cerrar ventana")))?,
         ],
@@ -62,6 +68,10 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
         true,
         &[
             &item("code", t("Formatted or Code", "Formato o código"), "Cmd+E")?,
+            &item("history", t("History", "Historial"), "Cmd+Shift+H")?,
+            &line()?,
+            &item("lock-now", t("Close Locked Notes", "Cerrar notas bloqueadas"), "Cmd+Ctrl+L")?,
+            &line()?,
             &PredefinedMenuItem::fullscreen(app, Some(t("Full Screen", "Pantalla completa")))?,
         ],
     )?;
@@ -71,13 +81,19 @@ pub fn set(app: &AppHandle, language: Language) -> tauri::Result<()> {
         true,
         &[&PredefinedMenuItem::minimize(app, Some(t("Minimize", "Minimizar")))?],
     )?;
-    app.set_menu(Menu::with_items(app, &[&main, &file, &edit, &view, &window])?)?;
+    let cheatsheet = item("cheatsheet", t("Cheat Sheet", "Guía rápida"), "Cmd+Shift+/")?;
+    let help = Submenu::with_items(app, t("Help", "Ayuda"), true, &[&cheatsheet])?;
+    app.set_menu(Menu::with_items(app, &[&main, &file, &edit, &view, &window, &help])?)?;
     Ok(())
 }
 
 pub fn on_event(app: &AppHandle, id: &str) {
-    let Some(window) = app.get_webview_window(MAIN) else { return };
+    if id == "quick" {
+        return quick::show(app);
+    }
     if id == "quit" {
+        // It may also have something to save.
+        let _ = app.emit_to(quick::LABEL, "quick-save", ());
         // The interface first saves what was just written, and then calls `quit`.
         let handle = app.clone();
         std::thread::spawn(move || {
@@ -87,5 +103,5 @@ pub fn on_event(app: &AppHandle, id: &str) {
     } else {
         show(app);
     }
-    let _ = window.emit("menu", id);
+    let _ = app.emit_to(MAIN, "menu", id);
 }

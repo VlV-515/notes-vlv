@@ -41,3 +41,9 @@ impl From<serde_json::Error> for AppError {
         Self::new("store", error.to_string())
     }
 }
+
+impl From<tauri::Error> for AppError {
+    fn from(error: tauri::Error) -> Self {
+        Self::new("unknown", error.to_string())
+    }
+}

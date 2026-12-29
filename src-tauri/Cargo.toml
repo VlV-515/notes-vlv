@@ -15,7 +15,14 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["image-png"] }
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+# The quick note floats without taking the user out of the app in front.
+tauri-nspanel = "2.1"
+tauri-plugin-global-shortcut = "2"
+# Choosing files to export and import.
+tauri-plugin-dialog = "2"
+# New versions, only signed ones.
+tauri-plugin-updater = "2"
 # Opens links in the browser.
 tauri-plugin-opener = "2"
 # Two copies would write to the same notes.
@@ -27,9 +34,24 @@ rusqlite = { version = "0.37", features = ["bundled", "functions"] }
 # Search without accents.
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
-
-[dev-dependencies]
+# Locked notes: the key comes from the password with Argon2id, and seals them with XChaCha20-Poly1305.
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+zeroize = "1"
+base64 = "0.22"
+# The .notesvlv files.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Files are written beside their place and then moved, never halfway.
 tempfile = "3"
+# Open at login.
+objc2-foundation = { version = "0.3", features = ["objc2-core-services"] }
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "SMAppService", "SMErrors", "objc2", "objc2-foundation"] }
+
+# Tests with passwords would take minutes.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3
 
 [profile.release]
 lto = true

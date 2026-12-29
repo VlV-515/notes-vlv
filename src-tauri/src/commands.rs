@@ -1,23 +1,37 @@
 //! What the interface can ask for. It sends ids, never paths.
 
 use crate::error::{AppError, Result};
-use crate::models::{Language, Note, Place, Settings, Sort, View};
+use crate::macos::quick;
+use crate::models::{Note, Place, Sort, View};
 use crate::store::Store;
-use crate::{menu, show};
+use crate::{MAIN, show};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, State};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
 /// The store opens with the first call, and again after a failure.
 pub struct Notes {
     dir: PathBuf,
+    /// Tests and development. Nothing of the real Mac is touched.
+    pub fictional: bool,
     store: Mutex<Option<Store>>,
 }
 
+/// macOS opened the app at login: the first time, the window is not shown.
+pub struct Quiet(AtomicBool);
+
+impl Quiet {
+    pub fn new(on: bool) -> Self {
+        Self(AtomicBool::new(on))
+    }
+}
+
 impl Notes {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir, store: Mutex::default() }
+    pub fn new(dir: PathBuf, fictional: bool) -> Self {
+        Self { dir, fictional, store: Mutex::default() }
     }
 
     pub fn with<T>(&self, work: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
@@ -32,12 +46,14 @@ impl Notes {
 
 /// The interface is drawn.
 #[tauri::command]
-pub fn ready(app: AppHandle) {
-    show(&app);
+pub fn ready(app: AppHandle, quiet: State<Quiet>) {
+    if !quiet.0.swap(false, Ordering::SeqCst) {
+        show(&app);
+    }
     #[cfg(debug_assertions)]
     if let Some(script) = std::env::var_os("NOTES_SCRIPT").and_then(|file| std::fs::read_to_string(file).ok()) {
         use tauri::Manager;
-        if let Some(window) = app.get_webview_window(crate::MAIN) {
+        if let Some(window) = app.get_webview_window(MAIN) {
             let _ = window.eval(script);
         }
     }
@@ -55,26 +71,11 @@ pub fn report(app: AppHandle, text: String, last: bool) {
 
 #[tauri::command]
 pub fn quit(app: AppHandle) {
+    if quick::is_visible(&app) {
+        // It was told to save, and that takes an instant.
+        std::thread::sleep(Duration::from_millis(150));
+    }
     app.exit(0);
-}
-
-#[tauri::command(async)]
-pub fn settings(notes: State<Notes>) -> Result<Settings> {
-    notes.with(|store| store.settings())
-}
-
-#[tauri::command(async)]
-pub fn save_settings(app: AppHandle, notes: State<Notes>, settings: Settings) -> Result<()> {
-    notes.with(|store| store.save_settings(&settings))?;
-    set_menu(&app, settings.language);
-    Ok(())
-}
-
-fn set_menu(app: &AppHandle, language: Language) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let _ = menu::set(&handle, language);
-    });
 }
 
 #[tauri::command(async)]
@@ -93,8 +94,12 @@ pub fn create_note(notes: State<Notes>, place: Place) -> Result<String> {
 }
 
 #[tauri::command(async)]
-pub fn save_note(notes: State<Notes>, id: String, text: String) -> Result<()> {
-    notes.with(|store| store.save_note(&id, &text))
+pub fn save_note(window: WebviewWindow, notes: State<Notes>, id: String, text: String, steps: Option<String>) -> Result<()> {
+    notes.with(|store| store.save_note(&id, &text, steps.as_deref()))?;
+    if window.label() == quick::LABEL {
+        let _ = window.emit_to(MAIN, "changed", ());
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -201,7 +206,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let place = dir.path().join("data");
         std::fs::write(&place, "in the way").unwrap();
-        let notes = Notes::new(place.clone());
+        let notes = Notes::new(place.clone(), true);
         assert_eq!(notes.with(|store| store.settings()).unwrap_err().code, "store");
         std::fs::remove_file(place).unwrap();
         assert!(notes.with(|store| store.settings()).is_ok());

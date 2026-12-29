@@ -21,7 +21,7 @@ pub fn fill(store: &mut Store) -> Result<()> {
     let mut last = None;
     for (folder, text) in notes {
         let id = store.create_note(&folder.map_or(Place::All, |id| Place::Folder(id.clone())))?;
-        store.save_note(&id, text)?;
+        store.save_note(&id, text, None)?;
         last = Some(id);
     }
     store.pin_notes(&Vec::from_iter(last), true)

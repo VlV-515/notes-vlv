@@ -1,18 +1,29 @@
 //! The notes and their folders, in one SQLite file. Nothing here knows about windows.
 
+mod archive;
+mod body;
+mod history;
+mod images;
+mod links;
+mod lock;
+
+pub use archive::{Incoming, Info, Scope, Taken, What, free_name};
+
 use crate::error::{AppError, Result};
-use crate::models::{Folder, Note, Place, Row, Settings, Sort, Time, View};
-use crate::text::{fold, summary};
-use rusqlite::{Connection, OptionalExtension, Transaction, functions::FunctionFlags, params};
+use crate::models::{Folder, Note, Place, Row, Settings, Sort, Time, Vault, View};
+use crate::text::{TOGGLE_CLOSED, TOGGLE_OPEN, fold, summary};
+use crate::vault::Key;
+use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 /// How long a deleted note can come back.
 const KEEP_DELETED: Time = 30 * 86_400_000;
 const LONGEST_NAME: usize = 80;
 
+/// The tables of version 1. A new database also starts here and takes the steps below.
 const TABLES: &str = "
 CREATE TABLE folders (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT REFERENCES folders (id) ON DELETE CASCADE, sort TEXT
@@ -25,13 +36,52 @@ CREATE TABLE notes (
 );
 CREATE INDEX notes_folder ON notes (folder);
 CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
-PRAGMA user_version = 1;
 ";
 
-const ROW: &str = "id, title, preview, folder, pinned, created, edited, deleted";
+/// From version 1 to 2: history, locked notes, images, tags and links. In a locked note `text` is
+/// empty and `secret` has it encrypted, here and in `versions` and `steps`.
+const STEP_2: &str = "
+ALTER TABLE notes ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE notes ADD COLUMN secret BLOB;
+CREATE TABLE versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
+    time INTEGER NOT NULL, replaced INTEGER NOT NULL, text TEXT NOT NULL, secret BLOB
+);
+CREATE INDEX versions_note ON versions (note, replaced);
+CREATE INDEX versions_replaced ON versions (replaced);
+CREATE TABLE steps (
+    note TEXT PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE,
+    saved INTEGER NOT NULL, text TEXT NOT NULL, secret BLOB
+);
+CREATE TABLE images (
+    note TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE, id TEXT NOT NULL,
+    kind TEXT NOT NULL, added INTEGER NOT NULL, locked INTEGER NOT NULL, data BLOB NOT NULL,
+    PRIMARY KEY (note, id)
+);
+CREATE TABLE tags (
+    note TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE, id TEXT NOT NULL, name TEXT NOT NULL,
+    PRIMARY KEY (note, id)
+);
+CREATE INDEX tags_id ON tags (id);
+CREATE TABLE links (
+    note TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE, title TEXT NOT NULL,
+    target TEXT REFERENCES notes (id) ON DELETE SET NULL,
+    PRIMARY KEY (note, title)
+);
+CREATE INDEX links_target ON links (target);
+CREATE INDEX links_title ON links (title);
+CREATE TABLE lock (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
+PRAGMA user_version = 2;
+";
+
+const ROW: &str = "id, title, preview, folder, pinned, created, edited, deleted, locked";
 
 pub struct Store {
     conn: Connection,
+    /// Only while the locked notes are open.
+    key: Option<Key>,
+    /// When a locked note was last used.
+    used: Time,
 }
 
 pub fn now() -> Time {
@@ -56,6 +106,7 @@ fn read_row(row: &rusqlite::Row) -> rusqlite::Result<Row> {
         created: row.get("created")?,
         edited: row.get("edited")?,
         deleted: row.get("deleted")?,
+        locked: row.get("locked")?,
     })
 }
 
@@ -65,35 +116,54 @@ impl Store {
         let mut conn = Connection::open(dir.join("notes.sqlite"))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
+        // What is deleted or encrypted does not stay readable in the free space of the file.
+        conn.pragma_update(None, "secure_delete", true)?;
         let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
         conn.create_scalar_function("fold", 1, flags, |args| Ok(fold(&args.get::<String>(0)?)))?;
-        match conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
-            0 => {
-                let tx = conn.transaction()?;
-                tx.execute_batch(TABLES)?;
-                tx.commit()?;
-            }
-            VERSION => {}
-            // Made by a later version of the app: writing there could lose something.
-            other => return Err(AppError::new("newer", other.to_string())),
+        let version = conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+        // Made by a later version of the app: writing there could lose something.
+        if version > VERSION {
+            return Err(AppError::new("newer", version.to_string()));
         }
-        let store = Self { conn };
+        // All the steps or none.
+        let tx = conn.transaction()?;
+        if version < 1 {
+            tx.execute_batch(TABLES)?;
+        }
+        if version < 2 {
+            tx.execute_batch(STEP_2)?;
+        }
+        tx.commit()?;
+        let store = Self { conn, key: None, used: 0 };
+        if version == 1 {
+            store.index_all()?;
+        }
         // Notes that never had text, left by a session that ended without closing them.
-        store.conn.execute("DELETE FROM notes WHERE edited = created AND trim(text) = ''", [])?;
+        store.conn.execute("DELETE FROM notes WHERE edited = created AND trim(text) = '' AND NOT locked", [])?;
         store.purge(now())?;
+        store.tidy_images(now())?;
         Ok(store)
     }
 
     fn purge(&self, now: Time) -> Result<()> {
-        self.conn.execute("DELETE FROM notes WHERE deleted < ?1", [now - KEEP_DELETED])?;
-        Ok(())
+        let mut deleted = self.conn.prepare_cached("DELETE FROM notes WHERE deleted < ?1")?;
+        deleted.execute([now - KEEP_DELETED])?;
+        self.purge_history(now)
+    }
+
+    /// Everything inside happens or nothing does.
+    fn whole<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        let done = work()?;
+        tx.commit()?;
+        Ok(done)
     }
 
     // Settings
 
     pub fn settings(&self) -> Result<Settings> {
         let json: Option<String> = self.conn.query_row("SELECT json FROM settings", [], |row| row.get(0)).optional()?;
-        Ok(json.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+        Ok(json.map(|json| serde_json::from_str(&json)).transpose()?.unwrap_or_default())
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
@@ -134,8 +204,20 @@ impl Store {
             _ => None,
         };
         let sort = own.map_or_else(|| self.settings().map(|settings| settings.sort), Ok)?;
+        let tags = self.tags()?;
+        // So may the tag.
+        let place = match place {
+            Place::Tag(id) if !tags.iter().any(|tag| tag.id == id) => Place::All,
+            place => place,
+        };
         let notes = self.rows(&place, sort, search, &folders)?;
-        Ok(View { place, folders, total, deleted, sort, own_sort: own.is_some(), notes })
+        let locked = self.conn.query_row("SELECT count(*) FROM notes WHERE locked", [], |row| row.get(0))?;
+        let vault = match (&self.key, self.lock()?) {
+            (_, None) => Vault::None,
+            (None, _) => Vault::Closed,
+            _ => Vault::Open,
+        };
+        Ok(View { place, folders, tags, total, deleted, sort, own_sort: own.is_some(), notes, vault, locked })
     }
 
     fn rows(&self, place: &Place, sort: Sort, search: &str, folders: &[Folder]) -> Result<Vec<Row>> {
@@ -147,7 +229,7 @@ impl Store {
         };
         let search = fold(search.trim());
         let (filter, order) = match place {
-            _ if !search.is_empty() => ("deleted IS NULL AND instr(fold(text), ?1) > 0", format!("pinned DESC, {order}")),
+            _ if !search.is_empty() => ("deleted IS NULL AND (locked OR instr(fold(text), ?1) > 0)", format!("pinned DESC, {order}")),
             Place::Deleted => ("deleted IS NOT NULL", "deleted DESC".to_owned()),
             _ => ("deleted IS NULL", format!("pinned DESC, {order}")),
         };
@@ -155,9 +237,24 @@ impl Store {
         let sql = format!("SELECT {ROW} FROM notes WHERE {filter} ORDER BY {order}, id");
         let mut query = self.conn.prepare_cached(&sql)?;
         let mut rows = query.query_map([&search], read_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if let (Place::Folder(id), true) = (place, search.is_empty()) {
-            let within = inside(folders, id);
-            rows.retain(|row| row.folder.as_ref().is_some_and(|folder| within.contains(folder)));
+        if !search.is_empty() {
+            // The text of a locked note is only searched while it is open.
+            rows.retain(|row| {
+                !row.locked || fold(&row.title).contains(&search) || self.text(&row.id).is_ok_and(|text| fold(&text).contains(&search))
+            });
+            return Ok(rows);
+        }
+        match place {
+            Place::Folder(id) => {
+                let within = inside(folders, id);
+                rows.retain(|row| row.folder.as_ref().is_some_and(|folder| within.contains(folder)));
+            }
+            Place::Tag(id) => {
+                let mut query = self.conn.prepare_cached("SELECT note FROM tags WHERE id = ?1")?;
+                let with = query.query_map([id], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
+                rows.retain(|row| with.contains(&row.id));
+            }
+            Place::All | Place::Deleted => {}
         }
         Ok(rows)
     }
@@ -169,8 +266,10 @@ impl Store {
 
     pub fn note(&self, id: &str) -> Result<Note> {
         let row = self.row(id)?;
-        let text = self.conn.query_row("SELECT text FROM notes WHERE id = ?1", [id], |row| row.get(0))?;
-        Ok(Note { row, text })
+        let closed = row.locked && self.key.is_none();
+        let (text, steps) = if closed { Default::default() } else { (self.text(id)?, self.steps(id)?) };
+        let linked = self.linked(id)?.len();
+        Ok(Note { row, text, steps, closed, linked })
     }
 
     // Notes
@@ -192,23 +291,47 @@ impl Store {
         Ok(id)
     }
 
-    pub fn save_note(&self, id: &str, text: &str) -> Result<()> {
+    /// `steps` are the undo steps that lead to this text.
+    pub fn save_note(&self, id: &str, text: &str, steps: Option<&str>) -> Result<()> {
+        self.save_note_at(id, text, steps, now())
+    }
+
+    fn save_note_at(&self, id: &str, text: &str, steps: Option<&str>, now: Time) -> Result<()> {
+        self.whole(|| {
+            let row = self.row(id)?;
+            if row.deleted.is_some() {
+                return Err(AppError::new("deleted", ""));
+            }
+            let old = self.text(id)?;
+            if old != text {
+                // Folding a part is not writing: it changes neither the date nor the history.
+                if unfolded(&old) == unfolded(text) {
+                    self.put_text(&row, text, row.edited)?;
+                } else {
+                    self.keep_before(&row, &old, text, now)?;
+                    self.hold_links(&row, now)?;
+                    self.put_text(&row, text, now)?;
+                }
+            }
+            self.save_steps(&row, steps, now)
+        })
+    }
+
+    /// Writes the text and all that comes from it.
+    fn put_text(&self, row: &Row, text: &str, edited: Time) -> Result<()> {
         let (title, preview) = summary(text);
+        let (plain, secret) = self.wrap(row.locked, "text", text)?;
         // `edited` is always after `created`: this tells apart a note that never had text.
-        let changed = self.conn.execute(
-            "UPDATE notes SET text = ?2, title = ?3, preview = ?4, edited = max(?5, created + 1)
-             WHERE id = ?1 AND deleted IS NULL AND text <> ?2",
-            params![id, text, title, preview, now()],
+        self.conn.prepare_cached("UPDATE notes SET text = ?2, secret = ?3, title = ?4, preview = ?5, edited = max(?6, created + 1) WHERE id = ?1")?.execute(
+            params![row.id, plain, secret, title, if row.locked { "" } else { &preview }, edited],
         )?;
-        if changed == 0 && self.row(id)?.deleted.is_some() {
-            return Err(AppError::new("deleted", ""));
-        }
-        Ok(())
+        self.index(&row.id, if row.locked { "" } else { text })?;
+        self.bring_images(row, text)
     }
 
     /// Removes a new note that was left without writing. One that had text stays.
     pub fn discard_empty(&self, id: &str) -> Result<bool> {
-        Ok(self.conn.execute("DELETE FROM notes WHERE id = ?1 AND edited = created AND text = ''", [id])? > 0)
+        Ok(self.conn.execute("DELETE FROM notes WHERE id = ?1 AND edited = created AND text = '' AND NOT locked", [id])? > 0)
     }
 
     pub fn pin_notes(&mut self, ids: &[String], pinned: bool) -> Result<()> {
@@ -246,26 +369,30 @@ impl Store {
         Ok(tx.commit()?)
     }
 
-    /// Each copy goes right after its note. Returns the copies.
-    pub fn duplicate_notes(&mut self, ids: &[String]) -> Result<Vec<String>> {
-        let tx = self.conn.transaction()?;
-        let mut copies = Vec::new();
-        for id in ids {
-            let copy = new_id();
-            let made = tx.execute(
-                "INSERT INTO notes (id, folder, text, title, preview, created, edited, pinned, position)
-                 SELECT ?2, folder, text, title, preview, ?3, ?3 + 1, pinned, position FROM notes
-                 WHERE id = ?1 AND deleted IS NULL",
-                params![id, copy, now()],
-            )?;
-            if made == 0 {
-                return Err(missing());
+    /// Each copy goes right after its note, without its history. Returns the copies.
+    pub fn duplicate_notes(&self, ids: &[String]) -> Result<Vec<String>> {
+        self.whole(|| {
+            let mut copies = Vec::new();
+            for id in ids {
+                let copy = new_id();
+                let made = self.conn.execute(
+                    "INSERT INTO notes (id, folder, text, title, preview, created, edited, pinned, position, locked, secret)
+                     SELECT ?2, folder, text, title, preview, ?3, ?3 + 1, pinned, position, locked, secret FROM notes
+                     WHERE id = ?1 AND deleted IS NULL",
+                    params![id, copy, now()],
+                )?;
+                if made == 0 {
+                    return Err(missing());
+                }
+                for (table, columns) in [("images", "id, kind, added, locked, data"), ("tags", "id, name"), ("links", "title, target")] {
+                    let sql = format!("INSERT INTO {table} (note, {columns}) SELECT ?2, {columns} FROM {table} WHERE note = ?1");
+                    self.conn.execute(&sql, [id, &copy])?;
+                }
+                put_beside(&self.conn, &copy, id, true)?;
+                copies.push(copy);
             }
-            put_beside(&tx, &copy, id, true)?;
-            copies.push(copy);
-        }
-        tx.commit()?;
-        Ok(copies)
+            Ok(copies)
+        })
     }
 
     /// Gives a note its place by hand, before or after another one.
@@ -340,9 +467,15 @@ impl Store {
         self.save_settings(&Settings { sort: sort.unwrap_or_default(), ..settings })
     }
 
+    #[cfg(debug_assertions)]
     pub fn is_empty(&self) -> Result<bool> {
         Ok(self.conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM notes)", [], |row| row.get(0))?)
     }
+}
+
+/// The text with every part that folds open.
+fn unfolded(text: &str) -> String {
+    text.replace(TOGGLE_CLOSED, TOGGLE_OPEN)
 }
 
 /// A folder and all those inside.
@@ -361,7 +494,7 @@ fn inside(folders: &[Folder], id: &str) -> HashSet<String> {
     }
 }
 
-fn put_beside(tx: &Transaction, id: &str, other: &str, after: bool) -> Result<()> {
+fn put_beside(tx: &Connection, id: &str, other: &str, after: bool) -> Result<()> {
     let mut ids = tx
         .prepare_cached("SELECT id FROM notes WHERE id <> ?1 ORDER BY position, id")?
         .query_map([id], |row| row.get::<_, String>(0))?
@@ -376,23 +509,23 @@ fn put_beside(tx: &Transaction, id: &str, other: &str, after: bool) -> Result<()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tempfile::{TempDir, tempdir};
 
-    fn open() -> (TempDir, Store) {
+    pub fn open() -> (TempDir, Store) {
         let dir = tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         (dir, store)
     }
 
-    fn add(store: &Store, place: &Place, text: &str) -> String {
+    pub fn add(store: &Store, place: &Place, text: &str) -> String {
         let id = store.create_note(place).unwrap();
-        store.save_note(&id, text).unwrap();
+        store.save_note(&id, text, None).unwrap();
         id
     }
 
-    fn titles(store: &Store, place: Place, search: &str) -> Vec<String> {
+    pub fn titles(store: &Store, place: Place, search: &str) -> Vec<String> {
         store.view(place, search).unwrap().notes.into_iter().map(|note| note.title).collect()
     }
 
@@ -417,7 +550,7 @@ mod tests {
         let (dir, store) = open();
         let new = store.create_note(&Place::All).unwrap();
         let cleared = add(&store, &Place::All, "Something");
-        store.save_note(&cleared, "").unwrap();
+        store.save_note(&cleared, "", None).unwrap();
         assert!(store.discard_empty(&new).unwrap());
         assert!(!store.discard_empty(&cleared).unwrap());
         store.create_note(&Place::All).unwrap();
@@ -478,7 +611,7 @@ mod tests {
         let ids = vec![add(&store, &Place::All, "one"), add(&store, &Place::All, "two")];
         assert_eq!(store.erase_notes(&ids).unwrap_err().code, "missing");
         store.delete_notes(&ids).unwrap();
-        assert_eq!(store.save_note(&ids[0], "late").unwrap_err().code, "deleted");
+        assert_eq!(store.save_note(&ids[0], "late", None).unwrap_err().code, "deleted");
         assert!(titles(&store, Place::All, "").is_empty() && titles(&store, Place::All, "one").is_empty());
         store.restore_notes(&ids[..1]).unwrap();
         assert_eq!(titles(&store, Place::All, ""), ["one"]);
@@ -510,6 +643,30 @@ mod tests {
         assert!(store.move_notes(std::slice::from_ref(&id), Some("gone")).is_err());
         store.move_notes(&[id], Some(&folder)).unwrap();
         assert_eq!(titles(&store, Place::Folder(folder), "").len(), 1);
+    }
+
+    #[test]
+    fn notes_of_version_1_keep_everything() {
+        let dir = tempdir().unwrap();
+        let old = Connection::open(dir.path().join("notes.sqlite")).unwrap();
+        old.execute_batch(TABLES).unwrap();
+        old.execute_batch(
+            r##"PRAGMA user_version = 1;
+            INSERT INTO folders VALUES ('f', 'Home', NULL, 'title');
+            INSERT INTO notes VALUES ('a', 'f', '# One
+#tag [[Two]]', 'One', '#tag Two', 1, 5, NULL, 1, 0), ('b', NULL, 'Two', 'Two', '', 2, 6, NULL, 0, 1);
+            INSERT INTO settings VALUES (1, '{"language":"es","theme":"light","sort":"title"}');"##,
+        )
+        .unwrap();
+        drop(old);
+        let store = Store::open(dir.path()).unwrap();
+        let view = store.view(Place::All, "").unwrap();
+        assert_eq!((view.total, view.tags.len(), view.notes[0].pinned, view.notes[0].edited), (2, 1, true, 5));
+        assert_eq!((store.note("a").unwrap().text.as_str(), store.note("b").unwrap().linked), ("# One\n#tag [[Two]]", 1));
+        let settings = store.settings().unwrap();
+        assert!(settings.language == crate::models::Language::Spanish && settings.sort == Sort::Title && !settings.welcomed);
+        drop(store);
+        assert_eq!(Store::open(dir.path()).unwrap().view(Place::All, "").unwrap().total, 2);
     }
 
     #[test]

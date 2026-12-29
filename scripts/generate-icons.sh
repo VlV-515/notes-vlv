@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders src-tauri/icons/icon.svg to every file the app and the README use. macOS only.
+# Renders the SVG files of src-tauri/icons to every file the app and the README use. macOS only.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,6 +11,7 @@ render() { sips -s format png "$1" --out "$2" >/dev/null; }
 resize() { sips -z "$1" "$1" "$WORK/icon.png" --out "$2" >/dev/null; }
 
 render "$ICONS/icon.svg" "$WORK/icon.png"
+render "$ICONS/tray.svg" "$ICONS/tray.png"
 resize 32 "$ICONS/32x32.png"
 resize 128 "$ICONS/128x128.png"
 resize 256 "$ICONS/128x128@2x.png"
