@@ -1,5 +1,6 @@
 /** The buttons that write Markdown. Each one returns the change, so it can be tested without a window. */
 import { EditorSelection, type EditorState, type Line, type TransactionSpec } from '@codemirror/state';
+import { findToggles, quoted } from './toggles';
 
 export type Block = 'bullets' | 'numbers' | 'tasks' | 'quote';
 
@@ -35,12 +36,22 @@ function lines(state: EditorState): Line[] {
   return [...found.values()];
 }
 
+const HEADING = /^((?:\s{0,3}> ?)*)(?:(#{1,6}) )?/;
+
 /** None, large, medium, small, and none again. */
 export function heading(state: EditorState): TransactionSpec {
   const all = lines(state);
-  const level = /^(#{1,6}) /.exec(all[0]!.text)?.[1]!.length ?? 0;
-  const insert = level >= 3 ? '' : `${'#'.repeat(level + 1)} `;
-  const changes = all.map(({ from, text }) => ({ from, to: from + (/^#{1,6} /.exec(text)?.[0].length ?? 0), insert }));
+  const level = HEADING.exec(all[0]!.text)?.[2]?.length ?? 0;
+  return headingOf(state, level >= 3 ? 0 : level + 1);
+}
+
+/** Makes the lines of the selection a heading, or plain text with level 0. */
+export function headingOf(state: EditorState, level: number): TransactionSpec {
+  const insert = level ? `${'#'.repeat(level)} ` : '';
+  const changes = lines(state).map(({ from, text }) => {
+    const [whole, quotes = ''] = HEADING.exec(text)!;
+    return { from: from + quotes.length, to: from + whole.length, insert };
+  });
   return keepCursor(state, changes);
 }
 
@@ -51,9 +62,13 @@ export function block(state: EditorState, kind: Block): TransactionSpec {
   const all = lines(state);
   const used = all.filter((line) => line.text.trim() || all.length === 1);
   const which = { tasks: 2, bullets: 3, numbers: 4, quote: 5 }[kind];
-  const off = used.every((line) => START.exec(line.text)![which]);
-  const changes = used.map(({ from, text }, i) => {
-    const [whole, space = ''] = START.exec(text)!;
+  const { depths } = findToggles(state.doc);
+  /** What a toggle holds stays inside. */
+  const held = (line: Line) => quoted(line.text, depths.get(line.number) ?? 0);
+  const off = used.every((line) => START.exec(line.text.slice(held(line)))![which]);
+  const changes = used.map((line, i) => {
+    const from = line.from + held(line);
+    const [whole, space = ''] = START.exec(line.text.slice(held(line)))!;
     const mark = { tasks: '- [ ] ', bullets: '- ', numbers: `${i + 1}. `, quote: '> ' }[kind];
     return { from: from + space.length, to: from + whole.length, insert: off ? '' : mark };
   });

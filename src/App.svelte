@@ -2,11 +2,14 @@
   import { NotebookPen, TriangleAlert, X } from '@lucide/svelte';
   import Ask from './components/Ask.svelte';
   import Chosen from './components/Chosen.svelte';
+  import Export from './components/Export.svelte';
   import FolderDialog from './components/FolderDialog.svelte';
+  import Import from './components/Import.svelte';
   import Menu, { type MenuAt } from './components/Menu.svelte';
   import NotePane from './components/NotePane.svelte';
   import Settings from './components/Settings.svelte';
   import Sidebar from './components/Sidebar.svelte';
+  import Vault from './components/Vault.svelte';
   import { api } from './lib/api';
   import { app } from './lib/app.svelte';
   import type { NoteEditor } from './lib/editor';
@@ -20,20 +23,33 @@
 
   // Not in an animation frame: a hidden window has none.
   app.start().finally(() => setTimeout(() => api.ready()));
-  api.onMenu(onMenu);
+  api.on('menu', onMenu);
+  api.on('changed', () => app.refresh());
+  api.on('open-note', (id) => app.refresh().then(() => app.reveal(id)));
+  api.on('vault-closed', app.vaultClosed);
+  api.on('update-changed', app.loadUpdate);
 
   function onMenu(event: MenuEvent) {
     if (event === 'quit') return void app.quit();
     // A dialog waits for an answer first.
     if ((app.dialog || menu || app.broken) && event !== 'undo' && event !== 'redo') return;
+    if (app.past && (event === 'undo' || event === 'redo')) return;
     const { note } = app;
+    const chosen = app.chosen.length ? app.chosen : note ? [note.id] : [];
     const field = document.activeElement instanceof HTMLInputElement;
     ({
       about: () => (app.dialog = { kind: 'settings', tab: 'about' }),
       settings: () => (app.dialog = { kind: 'settings', tab: 'general' }),
       'new-note': () => app.create(),
       'new-folder': () => newFolder(),
-      duplicate: () => note && !note.deleted && app.duplicate(app.chosen.length ? app.chosen : [note.id]),
+      duplicate: () => note && !note.deleted && !note.closed && app.duplicate(chosen),
+      history: () => app.openHistory(),
+      import: () => app.import(),
+      export: () => app.export(chosen.length ? { kind: 'notes', ids: chosen } : undefined),
+      print: () => chosen.length && app.print({ kind: 'notes', ids: chosen }),
+      'lock-now': () => app.lockNow(),
+      cheatsheet: () => app.openCheatsheet(),
+      updates: () => (app.dialog = { kind: 'settings', tab: 'updates' }),
       undo: () => (field ? document.execCommand('undo') : editor?.undo()),
       redo: () => (field ? document.execCommand('redo') : editor?.redo()),
       search: () => { searchField?.focus(); searchField?.select(); },
@@ -54,7 +70,7 @@
   });
 </script>
 
-<svelte:window onblur={() => app.flush()} onpagehide={() => app.flush()} oncontextmenu={(event) => !(event.target as HTMLElement).closest('.cm-content, input') && event.preventDefault()} />
+<svelte:window onpointerdown={app.here} onkeydown={app.here} onblur={() => app.flush()} onpagehide={() => app.flush()} oncontextmenu={(event) => !(event.target as HTMLElement).closest('.cm-content, input, .key') && event.preventDefault()} />
 
 {#if app.broken}
   <main class="message" data-tauri-drag-region>
@@ -100,7 +116,10 @@
 
 {#if app.dialog?.kind === 'ask'}<Ask question={app.dialog.question} />
 {:else if app.dialog?.kind === 'folder'}<FolderDialog {...app.dialog} />
-{:else if app.dialog?.kind === 'settings'}<Settings tab={app.dialog.tab} />{/if}
+{:else if app.dialog?.kind === 'settings'}<Settings tab={app.dialog.tab} />
+{:else if app.dialog?.kind === 'export'}<Export scope={app.dialog.scope} />
+{:else if app.dialog?.kind === 'import'}<Import name={app.dialog.name} info={app.dialog.info} />
+{:else if app.dialog?.kind === 'vault'}{#key app.dialog}<Vault mode={app.dialog.mode} then={app.dialog.then} />{/key}{/if}
 {#key menu}{#if menu}<Menu {menu} onclose={() => (menu = null)} />{/if}{/key}
 
 <style>

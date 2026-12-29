@@ -1,22 +1,41 @@
 /** What is on screen and what can be done. Components call this; they do not call Rust on their own. */
 import { api, asError } from './api';
-import { language, t } from './i18n.svelte';
-import type { AppError, Folder, Note, Page, Place, Row, Settings, Sort, Theme, View } from './types';
+import { fold } from './complete';
+import { keepText, language, t } from './i18n.svelte';
+import { forgetPictures } from './images';
+import type { Target } from './live';
+import type { AppError, Folder, Info, Keep, Note, Page, Place, Row, Scope, Settings, Sort, Theme, Title, Update, Version, View } from './types';
 
 /** How long after the last key a note is saved. */
 const SAVE_AFTER = 250;
 const TOAST = 6000;
+/** While the locked notes are open, Rust hears this often that someone is here. */
+const HERE = 30_000;
 
-export interface Question { title: string; text: string; action: string; run: () => unknown }
+export interface Question { title: string; text: string; action: string; run: () => unknown; /** Shown again after the answer. */ back?: Dialog }
+export type Tab = 'general' | 'history' | 'locked' | 'quick' | 'files' | 'updates' | 'about';
+/** Asking for the password, choosing the first one or another, and the recovery key. */
+export type VaultMode = 'open' | 'create' | 'change' | 'reset' | 'recovery';
+/** What the open note said before. `at` past the last one is now. */
+export interface Past { versions: Version[]; at: number; text: string; now: string }
 export type Dialog =
   | { kind: 'folder'; folder: Folder | null; parent: string | null; then?: (id: string) => unknown }
-  | { kind: 'settings'; tab: 'general' | 'about' }
+  | { kind: 'settings'; tab: Tab }
+  | { kind: 'vault'; mode: VaultMode; then?: () => unknown }
+  | { kind: 'export'; scope: Scope }
+  | { kind: 'import'; name: string; info: Info }
   | { kind: 'ask'; question: Question };
 
 class App {
-  settings = $state<Settings>({ language: 'en', theme: 'system', sort: 'edited' });
+  settings = $state<Settings>({
+    language: 'en', theme: 'system', sort: 'edited', keep: 'week', lock_after: 5, menu_bar: true, shortcut: null, auto_update: false, welcomed: true, cheatsheet: null,
+  });
   view = $state.raw<View | null>(null);
   note = $state.raw<Note | null>(null);
+  /** What the open note says now. */
+  text = $state.raw('');
+  past = $state.raw<Past | null>(null);
+  update = $state.raw<Update>({ phase: 'idle', version: null, notes: '', percent: 0, error: null });
   search = $state('');
   /** Several notes chosen at once. */
   chosen = $state<string[]>([]);
@@ -38,6 +57,10 @@ class App {
 
   /** Forgets the undo steps of notes that are gone. Set by the editor. */
   forget: (ids: string[]) => void = () => {};
+  /** The undo steps of a note. Set by the editor. */
+  steps: (id: string) => string | null = () => null;
+  /** Puts another text in the open note, as a step that can be undone. Set by the editor. */
+  replaceText: (text: string) => void = () => {};
   /** Puts the cursor in the note. Set by the editor. */
   focusNote: () => void = () => {};
 
@@ -47,15 +70,20 @@ class App {
   #asked = 0;
   #opened = 0;
   #toastTimer = 0;
+  #seen = 0;
+  /** Locked notes that were opened: the editor remembers what they say. */
+  #secret = new Set<string>();
 
   async start() {
     try {
       this.settings = await api.settings();
+      if (!this.settings.welcomed) this.settings = await api.welcome(navigator.language.startsWith('es') ? 'es' : 'en');
       this.#show();
       this.view = await api.view({ kind: 'all' }, '');
       this.broken = null;
       const first = this.rows[0];
-      if (first) this.note = await api.note(first.id);
+      if (first) await this.#take(first.id);
+      this.loadUpdate();
     } catch (error) {
       this.broken = asError(error);
     }
@@ -84,12 +112,22 @@ class App {
       this.error = asError(error);
     }
   }
+  /** Asks first when versions would go away. */
+  async setKeep(keep: Keep) {
+    await this.#do(async () => {
+      const gone = await api.olderThan(keep);
+      const run = () => this.set({ keep });
+      if (!gone) return run();
+      this.ask({ title: t('keepTitle', { keep: keepText(keep) }), text: t('keepText', { n: gone }), action: t('keepAction'), run, back: { kind: 'settings', tab: 'history' } });
+    });
+  }
   setTheme = (theme: Theme) => this.set({ theme });
 
   // Saving
 
   write(id: string, text: string) {
     this.#unsaved.set(id, text);
+    if (id === this.note?.id) this.text = text;
     clearTimeout(this.#timer);
     this.#timer = window.setTimeout(() => this.flush(), SAVE_AFTER);
   }
@@ -101,7 +139,7 @@ class App {
       if (!this.#unsaved.size) return;
       try {
         for (const [id, text] of [...this.#unsaved]) {
-          await api.saveNote(id, text);
+          await api.saveNote(id, text, this.steps(id));
           // Something else may have been written in the meantime.
           if (this.#unsaved.get(id) === text) this.#unsaved.delete(id);
         }
@@ -133,7 +171,7 @@ class App {
     const seen = new Set(view.notes.map((note) => note.id));
     this.chosen = this.chosen.filter((id) => seen.has(id));
     const row = view.notes.find((note) => note.id === this.note?.id);
-    if (row && this.note) this.note = { ...row, text: this.note.text };
+    if (row && this.note) this.note = { ...this.note, ...row };
   }
 
   async look(search: string) {
@@ -156,16 +194,39 @@ class App {
     const opened = ++this.#opened;
     await this.#do(async () => {
       if (await this.#leave()) await this.refresh();
-      const note = id ? await api.note(id) : null;
-      if (opened === this.#opened) this.note = note;
+      if (!id) this.note = this.past = null;
+      else await this.#take(id, () => opened === this.#opened);
     });
+  }
+
+  /** Brings a note, open or not. */
+  async #take(id: string, wanted = () => true) {
+    const note = await api.note(id);
+    if (!wanted()) return;
+    if (note.locked && !note.closed) this.#secret.add(id);
+    this.past = null;
+    this.text = note.text;
+    this.note = note;
+  }
+
+  /** Opens a note from anywhere, also if the list does not have it. */
+  async reveal(id: string) {
+    this.stopChoosing();
+    if (!this.rows.some((row) => row.id === id)) {
+      this.search = '';
+      await this.#do(async () => {
+        await this.#leave();
+        await this.refresh({ kind: 'all' });
+      });
+    }
+    await this.open(id);
   }
 
   /** Saves the open note, or removes it if it is new and nothing was written. */
   async #leave(): Promise<boolean> {
     await this.flush();
     const { note } = this;
-    if (!note || note.title || note.preview || note.edited !== note.created || note.deleted || this.#unsaved.has(note.id)) return false;
+    if (!note || note.locked || note.title || note.preview || note.edited !== note.created || note.deleted || this.#unsaved.has(note.id)) return false;
     const gone = await api.discardEmpty(note.id);
     if (gone) this.#gone([note.id]);
     return gone;
@@ -173,7 +234,7 @@ class App {
 
   #gone(ids: string[]) {
     this.forget(ids);
-    if (this.note && ids.includes(this.note.id)) this.note = null;
+    if (this.note && ids.includes(this.note.id)) this.note = this.past = null;
   }
 
   // Choosing several
@@ -208,7 +269,7 @@ class App {
       const id = await api.createNote(place);
       await this.refresh(place);
       this.#opened++;
-      this.note = await api.note(id);
+      await this.#take(id);
       setTimeout(() => this.focusNote());
     });
   }
@@ -225,7 +286,7 @@ class App {
     await this.#change(async () => {
       const copies = await api.duplicateNotes(ids);
       this.stopChoosing();
-      if (copies.length === 1) this.note = await api.note(copies[0]!);
+      if (copies.length === 1) await this.#take(copies[0]!);
     });
   }
 
@@ -305,6 +366,175 @@ class App {
     this.#change(async () => {
       await api.setSort(this.place, sort);
       if (this.place.kind !== 'folder' && sort) this.settings = { ...this.settings, sort };
+    });
+
+  // History
+
+  async openHistory() {
+    const { note } = this;
+    if (this.past) return void (this.past = null);
+    if (!note || note.closed || note.deleted) return;
+    await this.#do(async () => {
+      await this.flush();
+      const versions = await api.versions(note.id);
+      if (!versions.length) return this.say(t('noHistory'));
+      if (note.id === this.note?.id) await this.#see(versions, versions.length - 1);
+    });
+  }
+  seeVersion = (at: number) => this.#do(() => this.#see(this.past!.versions, at));
+  async #see(versions: Version[], at: number) {
+    const id = this.note!.id;
+    // The slider answers at once, and the text comes after.
+    const text = versions[at] ? await api.version(id, versions[at].id) : this.text;
+    if (this.note?.id === id) this.past = { versions, at, text, now: this.text };
+  }
+  async restoreVersion() {
+    const { note, past } = this;
+    const version = past?.versions[past.at];
+    if (!note || !version) return;
+    await this.#do(async () => {
+      await this.flush();
+      const text = await api.restoreVersion(note.id, version.id);
+      this.past = null;
+      this.replaceText(text);
+      this.say(t('versionRestored'));
+    });
+  }
+
+  // Links
+
+  async follow({ kind, to }: Target) {
+    const { note } = this;
+    if (kind === 'link') return this.openLink(to);
+    if (kind === 'tag') return this.go({ kind: 'tag', id: fold(to) });
+    if (!note) return;
+    await this.#do(async () => {
+      await this.flush();
+      let id = await api.follow(note.id, to);
+      if (!id) {
+        id = await api.createNote({ kind: 'all' });
+        await api.saveNote(id, `# ${to}\n\n`, null);
+        this.say(t('noteMade', { title: to }));
+        await this.refresh();
+      }
+      await this.reveal(id);
+    });
+  }
+  linked = async (): Promise<Title[]> => (this.note ? api.linked(this.note.id) : []);
+
+  /** Keeps an image for a note. */
+  async addImage(note: string, file: File): Promise<string | null> {
+    try {
+      return await api.addImage(note, await file.arrayBuffer());
+    } catch (error) {
+      this.error = asError(error);
+      return null;
+    }
+  }
+
+  // Locked notes
+
+  async lock(ids: string[], locked: boolean) {
+    const vault = this.view?.vault;
+    const run = async () => {
+      await this.#change(async () => {
+        await api.setLocked(ids, locked);
+        if (this.note && ids.includes(this.note.id)) await this.#take(this.note.id);
+        this.say(locked ? t(ids.length === 1 ? 'lockedOne' : 'lockedMany', { n: ids.length }) : t(ids.length === 1 ? 'unlockedOne' : 'unlockedMany', { n: ids.length }));
+      });
+      this.stopChoosing();
+    };
+    if (vault === 'open') return run();
+    this.dialog = { kind: 'vault', mode: vault === 'closed' ? 'open' : 'create', then: run };
+  }
+
+  /** Runs `work` with the locked notes open, and shows them. Errors go to who asked. */
+  async unlock(work: () => Promise<unknown>) {
+    await work();
+    await this.#do(async () => {
+      await this.refresh();
+      if (this.note?.closed) await this.#take(this.note.id);
+    });
+  }
+
+  async lockNow() {
+    if (this.view?.vault !== 'open') return;
+    await this.flush();
+    if (this.unsaved) return;
+    await this.#do(() => api.closeVault());
+    await this.vaultClosed();
+  }
+
+  /** Nothing of the locked notes stays here. */
+  vaultClosed = async () => {
+    this.forget([...this.#secret]);
+    this.#secret.clear();
+    forgetPictures();
+    this.past = null;
+    if (this.dialog?.kind === 'export') this.dialog = null;
+    await this.#do(async () => {
+      if (this.note?.locked) await this.#take(this.note.id);
+      await this.refresh();
+    });
+  };
+
+  /** Someone is using the app. */
+  here = () => {
+    if (this.view?.vault !== 'open' || Date.now() - this.#seen < HERE) return;
+    this.#seen = Date.now();
+    api.touch();
+  };
+
+  // Files
+
+  export(scope?: Scope) {
+    this.dialog = { kind: 'export', scope: scope ?? (this.note ? { kind: 'notes', ids: [this.note.id] } : { kind: 'all' }) };
+  }
+
+  async import() {
+    this.dialog = null;
+    await this.#do(async () => {
+      await this.flush();
+      const chosen = await api.chooseImport();
+      if (!chosen) return;
+      if (chosen.kind === 'file') return void (this.dialog = { kind: 'import', name: chosen.name, info: chosen.info });
+      await this.refresh();
+      this.say(t(chosen.count === 1 ? 'importedOne' : 'importedMany', { n: chosen.count }) + (chosen.failed ? ` ${t('importFailed', { n: chosen.failed })}` : ''));
+      if (chosen.first) await this.reveal(chosen.first);
+    });
+  }
+
+  /** Shows the window of macOS to print or save as PDF. */
+  async print(scope: Scope, locked = true) {
+    this.dialog = null;
+    await this.#do(async () => {
+      await this.flush();
+      const notes = await api.scopeNotes(scope, locked);
+      if (!notes.length) return this.say(t('nothingToPrint'));
+      const { printed } = await import('./print');
+      await printed(notes);
+      await api.print();
+    });
+  }
+
+  openCheatsheet = () =>
+    this.#do(async () => {
+      this.dialog = null;
+      await this.flush();
+      const id = await api.cheatsheet();
+      this.settings = await api.settings();
+      await this.refresh();
+      await this.reveal(id);
+    });
+
+  // Updates
+
+  loadUpdate = () =>
+    this.#do(async () => {
+      this.update = await api.updateStatus();
+      if (this.update.phase !== 'installed') return;
+      await this.flush();
+      if (!this.unsaved) await api.restart();
     });
 
   // The rest

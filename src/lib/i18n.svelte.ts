@@ -1,7 +1,9 @@
 /** Interface texts: `key: [English, Spanish]`. */
-import type { Language as Code } from './types';
+import { texts } from './texts';
+import type { Keep, Language as Code } from './types';
 
 export const messages = {
+  ...texts,
   all: ['All notes', 'Todas las notas'],
   deleted: ['Recently deleted', 'Eliminadas'],
   folders: ['Folders', 'Carpetas'],
@@ -69,8 +71,8 @@ export const messages = {
     'También se van las carpetas de adentro. Sus notas quedan 30 días en Eliminadas.',
   ],
 
-  format: ['Formatted', 'Formato'],
-  code: ['Code', 'Código'],
+  codeView: ['Code view', 'Vista código'],
+  formatView: ['Formatted view', 'Vista formato'],
   view: ['View', 'Vista'],
   heading: ['Heading', 'Título'],
   bold: ['Bold', 'Negrita'],
@@ -134,6 +136,12 @@ export function t(key: Key, values: Record<string, string | number> = {}): strin
 }
 
 export const errorText = (code: string) => t(`error.${code}` in messages ? (`error.${code}` as Key) : 'error.unknown');
+
+export const keepText = (keep: Keep) => t(`keep.${keep}`);
+
+/** Day and time, for the history. */
+export const exact = (time: number) =>
+  new Date(time).toLocaleString(language.current === 'es' ? 'es-MX' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
 /** Time today, then yesterday, the day of the week, and the date. */
 export function moment(time: number, now = Date.now()): string {

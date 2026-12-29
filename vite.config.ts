@@ -7,5 +7,6 @@ export default defineConfig({
   server: { port: 1470, strictPort: true, host: '127.0.0.1', watch: { ignored: ['**/src-tauri/**', '**/dist/**'] } },
   // `dist/` holds the packaged .app, so the web bundle goes to `build/`.
   build: { outDir: 'build', target: 'safari16' },
-  test: { include: ['src/**/*.test.ts'] },
+  // The colors of the styles are tested too.
+  test: { include: ['src/**/*.test.ts'], css: true },
 });

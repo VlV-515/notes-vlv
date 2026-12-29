@@ -16,6 +16,16 @@
   --danger: #f26d78;
   --on-danger: #200308;
   --scrim: #000000a8;
+  --knob: #ffffff;
+  --code-keyword: #ff8f40;
+  --code-string: #aad94c;
+  --code-regexp: #95e6cb;
+  --code-constant: #d2a6ff;
+  --code-function: #ffb454;
+  --code-type: #59c2ff;
+  --code-tag: #39bae6;
+  --code-operator: #f29668;
+  --code-comment: #8d95a1;
 }
 :root[data-theme='light'] {
   color-scheme: light;
@@ -34,6 +44,15 @@
   --danger: #bd3247;
   --on-danger: #ffffff;
   --scrim: #20242966;
+  --code-keyword: #b04a00;
+  --code-string: #4d6b00;
+  --code-regexp: #1c7458;
+  --code-constant: #7d4fb3;
+  --code-function: #8a5a00;
+  --code-type: #1c66a6;
+  --code-tag: #176c8a;
+  --code-operator: #ad4420;
+  --code-comment: #626a72;
 }
 
 * { box-sizing: border-box; min-width: 0; }
@@ -78,3 +97,14 @@ dialog.box .buttons { display: flex; justify-content: flex-end; gap: 8px; margin
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+
+.tok-keyword { color: var(--code-keyword); }
+.tok-string { color: var(--code-string); }
+.tok-regexp { color: var(--code-regexp); }
+.tok-constant { color: var(--code-constant); }
+.tok-function { color: var(--code-function); }
+.tok-type { color: var(--code-type); }
+.tok-tag { color: var(--code-tag); }
+.tok-operator { color: var(--code-operator); }
+.tok-comment { color: var(--code-comment); font-style: italic; }
+.tok-deleted { color: var(--danger); }

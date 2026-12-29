@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUpDown, ChevronDown, Folder, GripVertical, ListChecks, NotebookText, Pin, Search, Settings, SquarePen, Trash2, X } from '@lucide/svelte';
+  import { ArrowUpDown, ChevronDown, CircleArrowDown, Folder, GripVertical, Hash, ListChecks, Lock, LockOpen, NotebookText, Pin, Search, Settings, SquarePen, Trash2, X } from '@lucide/svelte';
   import { app } from '../lib/app.svelte';
   import { moment, t } from '../lib/i18n.svelte';
   import { noteMenu, placeMenu, sortMenu } from '../lib/menus';
@@ -15,15 +15,19 @@
     const { place } = app;
     return place.kind === 'folder' ? app.view?.folders.find((one) => one.id === place.id) : undefined;
   });
-  const placeName = $derived(app.place.kind === 'deleted' ? t('deleted') : (folder?.name ?? t('all')));
-  const PlaceIcon = $derived(app.place.kind === 'deleted' ? Trash2 : folder ? Folder : NotebookText);
+  const tag = $derived.by(() => {
+    const { place } = app;
+    return place.kind === 'tag' ? (app.view?.tags.find((one) => one.id === place.id)?.name ?? place.id) : null;
+  });
+  const placeName = $derived(app.place.kind === 'deleted' ? t('deleted') : (tag ?? folder?.name ?? t('all')));
+  const PlaceIcon = $derived(app.place.kind === 'deleted' ? Trash2 : tag !== null ? Hash : folder ? Folder : NotebookText);
   const groups = $derived.by(() => {
     const pinned = app.rows.filter((row) => row.pinned);
     const rest = app.rows.filter((row) => !row.pinned);
     return pinned.length ? [{ name: t('pinned'), rows: pinned }, { name: t('notes'), rows: rest }] : [{ name: '', rows: rest }];
   });
   const empty = $derived(
-    app.search.trim() ? t('emptySearch', { text: app.search.trim() }) : app.place.kind === 'deleted' ? t('emptyDeleted') : folder ? t('emptyFolder') : t('emptyAll'),
+    app.search.trim() ? t('emptySearch', { text: app.search.trim() }) : app.place.kind === 'deleted' ? t('emptyDeleted') : tag !== null ? t('emptyTag') : folder ? t('emptyFolder') : t('emptyAll'),
   );
 
   const isOpen = (row: Row) => row.id === app.note?.id && !app.many;
@@ -135,8 +139,8 @@
         >
           {#if app.choosing}<span class="tick" aria-hidden="true"></span>{/if}
           <span class="words">
-            <span class="title"><span class="cut">{row.title || t('untitled')}</span>{#if row.pinned}<Pin size={12} />{/if}</span>
-            <span class="cut small muted">{moment(row.edited)} · {row.preview || t('noText')}</span>
+            <span class="title"><span class="cut">{row.title || t('untitled')}</span>{#if row.pinned}<Pin size={12} />{/if}{#if row.locked}<Lock size={12} />{/if}</span>
+            <span class="cut small muted">{moment(row.edited)} · {row.preview || t(row.locked ? 'lockedPreview' : 'noText')}</span>
           </span>
           {#if app.byHand && !app.many}<span class="grip"><GripVertical size={15} /></span>{/if}
         </div>
@@ -148,8 +152,10 @@
   <div class="foot">
     <button class="square" aria-label={t('deleted')} title={t('deleted')} aria-pressed={app.place.kind === 'deleted'} onclick={() => app.go(app.place.kind === 'deleted' ? { kind: 'all' } : { kind: 'deleted' })}><Trash2 size={17} /></button>
     <button class="square" aria-label={t('settings')} title="{t('settings')} (⌘,)" onclick={() => (app.dialog = { kind: 'settings', tab: 'general' })}><Settings size={17} /></button>
+    {#if app.view?.vault === 'open' && app.view.locked}<button class="square" aria-label={t('lockNow')} title="{t('lockNow')} (⌃⌘L)" onclick={() => app.lockNow()}><LockOpen size={17} /></button>{/if}
+    <span class="grow"></span>
+    {#if app.update.version}<button class="text" onclick={() => (app.dialog = { kind: 'settings', tab: 'updates' })}><CircleArrowDown size={16} />{t('update')}</button>{/if}
     {#if app.place.kind === 'deleted' && app.rows.length}
-      <span class="grow"></span>
       <button class="text bad" onclick={() => app.erase(app.rows.map((row) => row.id))}>{t('eraseAll')}</button>
     {/if}
   </div>
@@ -170,7 +176,7 @@
   .place { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; color: var(--strong); font-weight: 600; }
   .place:hover { background: var(--raised); }
   .choose { display: flex; justify-content: space-between; padding: 4px 12px; }
-  .text { height: 28px; padding: 0 8px; color: var(--accent-ink); font-weight: 600; }
+  .text { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; color: var(--accent-ink); font-weight: 600; }
   .text:hover { background: var(--raised); }
   .bad { color: var(--danger); }
   .hint { padding: 2px 20px; color: var(--muted); }

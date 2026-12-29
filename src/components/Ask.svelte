@@ -5,7 +5,7 @@
   let { question }: { question: Question } = $props();
   let dialog: HTMLDialogElement;
   $effect(() => dialog.showModal());
-  const close = () => (app.dialog = null);
+  const close = () => (app.dialog = question.back ?? null);
   function accept() {
     // Closing takes the question away.
     const { run } = question;

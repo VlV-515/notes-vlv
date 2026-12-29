@@ -1,5 +1,9 @@
 import { mount } from 'svelte';
 import './app.css';
 import App from './App.svelte';
+import Quick from './components/Quick.svelte';
 
-export default mount(App, { target: document.getElementById('app')! });
+const quick = location.search.startsWith('?quick');
+document.documentElement.classList.toggle('quick', quick);
+
+export default mount(quick ? Quick : App, { target: document.getElementById('app')! });
