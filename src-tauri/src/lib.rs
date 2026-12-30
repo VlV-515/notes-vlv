@@ -66,6 +66,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn run() {
+    macos::keep_plain_signs();
     let mut builder = tauri::Builder::default();
     // Tests run beside the real app.
     if std::env::var_os("NOTES_DATA_DIR").is_none() {
@@ -151,6 +152,8 @@ pub fn run() {
             commands::open_link,
             #[cfg(debug_assertions)]
             commands::report,
+            #[cfg(debug_assertions)]
+            commands::in_quick,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the app");

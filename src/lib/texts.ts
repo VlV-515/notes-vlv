@@ -185,6 +185,7 @@ const files = {
   'conflict.skip': ['Skip', 'Omitir'],
   'conflict.skipText': ['The ones here stay the same', 'Las de aquí quedan igual'],
   filePassword: ['Password of the locked notes in the file', 'Contraseña de las notas bloqueadas del archivo'],
+  importedNone: ['Everything in that file was already here', 'Todo lo de ese archivo ya estaba aquí'],
   importedOne: ['1 note imported', '1 nota importada'],
   importedMany: ['{n} notes imported', '{n} notas importadas'],
   importFailed: ['{n} could not be read.', '{n} no se pudieron leer.'],

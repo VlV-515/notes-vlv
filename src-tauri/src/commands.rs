@@ -69,6 +69,15 @@ pub fn report(app: AppHandle, text: String, last: bool) {
     }
 }
 
+/// Runs in the window of the quick note, for the tests.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn in_quick(app: AppHandle, script: String) -> Result<()> {
+    use tauri::Manager;
+    let window = app.get_webview_window(quick::LABEL).ok_or_else(|| AppError::new("missing", ""))?;
+    window.eval(script).map_err(|error| AppError::new("unknown", error.to_string()))
+}
+
 #[tauri::command]
 pub fn quit(app: AppHandle) {
     if quick::is_visible(&app) {

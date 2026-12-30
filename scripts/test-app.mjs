@@ -17,25 +17,22 @@ const answers = (port) =>
   });
 
 let failed = 0;
-try {
-  execFileSync('cargo', ['build', '--quiet'], { cwd: join(root, 'src-tauri'), stdio: 'inherit' });
-  if (!(await answers(1470))) processes.push(spawn('npx', ['vite'], { cwd: root, stdio: 'ignore' }));
-  for (let left = 100; !(await answers(1470)); left--) {
-    if (!left) throw new Error('The interface did not start');
-    await pause(100);
-  }
-  // The second part opens the same notes again.
-  for (const part of [1, 2]) {
-    const script = join(dir, 'script.js');
+async function run(name, parts) {
+  const data = join(dir, name);
+  for (const part of parts) {
+    const script = `${data}.js`;
     writeFileSync(script, `{const PART = ${part};\n${readFileSync(join(root, 'tests/app.js'), 'utf8')}}`);
-    const env = { ...process.env, NOTES_DATA_DIR: join(dir, 'data'), NOTES_DEMO: '1', NOTES_SCRIPT: script };
+    const env = { ...process.env, NOTES_DATA_DIR: data, NOTES_DEMO: '1', NOTES_SCRIPT: script, NOTES_FILE: `${data}.notesvlv` };
     const app = spawn(join(root, 'src-tauri/target/debug/notes-vlv'), [], { env, stdio: ['ignore', 'pipe', 'inherit'] });
     processes.push(app);
     let output = '';
-    app.stdout.on('data', (data) => (process.stdout.write(data), (output += data)));
     // Quiet for this long, it is stuck.
     let last = Date.now();
-    app.stdout.on('data', () => (last = Date.now()));
+    app.stdout.on('data', (text) => {
+      process.stdout.write(text);
+      output += text;
+      last = Date.now();
+    });
     const limit = setInterval(() => Date.now() - last > 12_000 && app.kill(), 500);
     await new Promise((resolve) => app.on('exit', resolve));
     clearInterval(limit);
@@ -46,6 +43,16 @@ try {
       break;
     }
   }
+}
+try {
+  execFileSync('cargo', ['build', '--quiet'], { cwd: join(root, 'src-tauri'), stdio: 'inherit' });
+  if (!(await answers(1470))) processes.push(spawn('npx', ['vite'], { cwd: root, stdio: 'ignore' }));
+  for (let left = 100; !(await answers(1470)); left--) {
+    if (!left) throw new Error('The interface did not start');
+    await pause(100);
+  }
+  // The second part opens the notes of the first again. The third one has its own, so both run at once.
+  await Promise.all([run('one', [1, 2]), run('two', [3])]);
 } finally {
   for (const child of processes) child.kill();
   rmSync(dir, { recursive: true, force: true });

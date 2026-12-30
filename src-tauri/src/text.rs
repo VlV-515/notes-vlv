@@ -60,7 +60,19 @@ fn plain(line: &str) -> String {
     for mark in ["[ ]", "[x]", "[X]"] {
         line = line.strip_prefix(mark).unwrap_or(line).trim_start();
     }
-    unlink(line).replace("[[", "").replace("]]", "").replace("**", "").replace("~~", "").replace('`', "").trim_matches(['*', '_']).trim().to_owned()
+    unmark(&unlink(line).replace("[[", "").replace("]]", "").replace("**", "").replace("~~", "").replace('`', "")).trim().to_owned()
+}
+
+/// Without the `*` and `_` around words. The ones between spaces or letters stay: `2 * 3`, `a_b`.
+fn unmark(line: &str) -> String {
+    let letters: Vec<char> = line.chars().collect();
+    let edge = |at: Option<usize>| at.and_then(|at| letters.get(at)).is_none_or(|c| !c.is_alphanumeric());
+    let space = |at: Option<usize>| at.and_then(|at| letters.get(at)).is_none_or(|c| c.is_whitespace());
+    let mark = |at: usize| {
+        let (before, after) = (at.checked_sub(1), Some(at + 1));
+        matches!(letters[at], '*' | '_') && ((edge(before) && !space(after)) || (edge(after) && !space(before)))
+    };
+    (0..letters.len()).filter(|at| !mark(*at)).map(|at| letters[at]).collect()
 }
 
 /// `[text](address)` becomes `text`, and an image becomes nothing but its description.

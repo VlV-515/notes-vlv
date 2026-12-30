@@ -128,7 +128,10 @@ export type Block = 'table' | 'code' | 'toggle' | 'divider';
 
 /** Puts a block in place of an empty line, or under one with text. */
 export function insertBlock(state: EditorState, block: Block): TransactionSpec {
-  const line = state.doc.lineAt(state.selection.main.head);
+  // From inside of code, the block goes after it.
+  let node: ReturnType<ReturnType<typeof syntaxTree>['resolve']> | null = syntaxTree(state).resolveInner(state.selection.main.head, -1);
+  while (node && node.name !== 'FencedCode') node = node.parent;
+  const line = state.doc.lineAt(node ? node.to : state.selection.main.head);
   const depth = findToggles(state.doc).depths.get(line.number) ?? 0;
   const prefix = block === 'table' ? '' : line.text.slice(0, quoted(line.text, depth));
   const empty = line.text.slice(prefix.length).trim() === '';
