@@ -3,6 +3,7 @@
 
 use crate::commands::Notes;
 use crate::error::{AppError, Result};
+use crate::extras;
 use crate::models::Note;
 use crate::store::{Incoming, Info, Scope, Taken, What, free_name};
 use serde::Serialize;
@@ -109,11 +110,15 @@ pub fn choose_import(app: AppHandle, notes: State<Notes>, waiting: State<Waiting
 
 /// Brings the file that was chosen. After an error it can be tried again.
 #[tauri::command(async)]
-pub fn run_import(notes: State<Notes>, waiting: State<Waiting>, how: Taken) -> Result<usize> {
+pub fn run_import(app: AppHandle, notes: State<Notes>, waiting: State<Waiting>, how: Taken) -> Result<usize> {
     let mut waiting = waiting.0.lock().unwrap_or_else(PoisonError::into_inner);
     let incoming = waiting.as_mut().ok_or_else(|| AppError::new("missing", ""))?;
     let count = notes.with(|store| incoming.import(store, &how))?;
     *waiting = None;
+    // With the password of the file, the locked notes stay open.
+    if notes.with(|store| Ok(store.is_open()))? {
+        extras::watch(app);
+    }
     Ok(count)
 }
 

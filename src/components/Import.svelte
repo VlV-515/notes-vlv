@@ -45,7 +45,7 @@
     try {
       const count = await api.runImport({ history, old, locked, conflict, password: password || null });
       app.dialog = null;
-      await app.refresh();
+      await app.imported();
       app.say(count === 0 ? t('importedNone') : count === 1 ? t('importedOne') : t('importedMany', { n: count }));
     } catch (failure) {
       error = errorText(asError(failure).code);

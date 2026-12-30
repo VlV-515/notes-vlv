@@ -7,6 +7,7 @@ mod desk;
 mod error;
 mod extras;
 mod files;
+mod leave;
 mod macos;
 mod menu;
 mod models;
@@ -54,6 +55,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(notes);
     app.manage(commands::Quiet::new(quiet));
     app.manage(files::Waiting::default());
+    app.manage(leave::Leaving::default());
     app.manage(update::Updates::default());
     menu::set(handle, settings.language)?;
     tray::update(handle, &settings)?;
@@ -63,6 +65,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     update::keep_looking(handle.clone());
     Ok(())
+}
+
+/// The windows only show the app. Links open in the browser, and nothing can take their place.
+fn stay_here() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    let own = |url: &tauri::Url| url.scheme() == "tauri" || cfg!(debug_assertions) && url.port() == Some(1470);
+    tauri::plugin::Builder::new("stay-here").on_navigation(move |_, url| own(url)).build()
 }
 
 pub fn run() {
@@ -78,6 +86,7 @@ pub fn run() {
         }
     };
     let app = builder
+        .plugin(stay_here())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -96,7 +105,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::ready,
-            commands::quit,
+            leave::leaving,
+            leave::quit,
+            leave::quick_saved,
+            leave::stay,
             desk::settings,
             desk::save_settings,
             commands::view,
@@ -147,13 +159,17 @@ pub fn run() {
             update::update_status,
             update::check_update,
             update::install_update,
-            update::restart,
+            leave::restart,
             commands::open_page,
             commands::open_link,
             #[cfg(debug_assertions)]
             commands::report,
             #[cfg(debug_assertions)]
             commands::in_quick,
+            #[cfg(debug_assertions)]
+            commands::ask_to_quit,
+            #[cfg(debug_assertions)]
+            commands::break_saving,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start the app");

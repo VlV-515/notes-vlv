@@ -1,5 +1,5 @@
 import { ensureSyntaxTree } from '@codemirror/language';
-import { EditorState, type TransactionSpec } from '@codemirror/state';
+import { EditorState, Text, type TransactionSpec } from '@codemirror/state';
 import { expect, test } from 'vitest';
 import { support } from './markdown';
 import { changeTable, readTable, writeTable } from './table';
@@ -83,4 +83,12 @@ test('a table is read, changed and written again', () => {
   expect(changeTable(table, 'no-column', 1, 1)?.text).toBe('| a |\n| :---: |\n| 1 |\n|  |');
   expect(changeTable({ rows: [[{ text: '', from: 0, to: 0 }]], align: [''] }, 'no-column', 0, 0)).toBeNull();
   expect(readTable('| a |\n| b |')).toBeNull();
+});
+
+test('a line with many quote marks does not freeze the app', () => {
+  const start = performance.now();
+  const line = `${'> '.repeat(200)}x`;
+  expect(findToggles(Text.of([line])).list).toEqual([]);
+  expect(findToggles(Text.of(['> > [!toggle]- Inside'])).list[0]).toMatchObject({ depth: 2, open: false, mark: 15 });
+  expect(performance.now() - start).toBeLessThan(200);
 });

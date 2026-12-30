@@ -128,6 +128,8 @@ class App {
   write(id: string, text: string) {
     this.#unsaved.set(id, text);
     if (id === this.note?.id) this.text = text;
+    // Dictating uses neither the keyboard nor the pointer.
+    this.here();
     clearTimeout(this.#timer);
     this.#timer = window.setTimeout(() => this.flush(), SAVE_AFTER);
   }
@@ -137,17 +139,25 @@ class App {
     clearTimeout(this.#timer);
     this.#saving = this.#saving.then(async () => {
       if (!this.#unsaved.size) return;
-      try {
-        for (const [id, text] of [...this.#unsaved]) {
+      let failed: AppError | null = null;
+      // One that cannot be saved does not stop the others.
+      for (const [id, text] of [...this.#unsaved]) {
+        try {
           await api.saveNote(id, text, this.steps(id));
-          // Something else may have been written in the meantime.
-          if (this.#unsaved.get(id) === text) this.#unsaved.delete(id);
+        } catch (error) {
+          const { code, detail } = asError(error);
+          // Deleted while a key was still on its way: there is nowhere to write.
+          if (code !== 'deleted' && code !== 'missing') {
+            failed = { code, detail };
+            continue;
+          }
         }
-        if (this.error?.code === 'store') this.error = null;
-        await this.refresh();
-      } catch (error) {
-        this.error = asError(error);
+        // Something else may have been written in the meantime.
+        if (this.#unsaved.get(id) === text) this.#unsaved.delete(id);
       }
+      if (failed) this.error = failed;
+      else if (this.error?.code === 'store') this.error = null;
+      await this.#do(() => this.refresh());
     });
     return this.#saving;
   }
@@ -156,8 +166,10 @@ class App {
   }
 
   async quit() {
+    // From here on Rust waits for this window, even if saving takes long or fails.
+    await api.leaving();
     await this.flush();
-    if (this.unsaved) return;
+    if (this.unsaved) return api.stay();
     await api.quit();
   }
 
@@ -201,13 +213,40 @@ class App {
 
   /** Brings a note, open or not. */
   async #take(id: string, wanted = () => true) {
-    const note = await api.note(id);
+    let note = await api.note(id);
     if (!wanted()) return;
     if (note.locked && !note.closed) this.#secret.add(id);
+    // What could not be saved yet is newer.
+    const written = this.#unsaved.get(id);
+    if (written !== undefined && !note.closed) note = { ...note, text: written };
     this.past = null;
     this.text = note.text;
     this.note = note;
   }
+
+  /** The open note may say something else now, because of the quick note or of an import. */
+  async #again() {
+    const id = this.note?.id;
+    if (!id || this.#unsaved.has(id)) return;
+    const note = await api.note(id);
+    if (this.note?.id !== id || this.#unsaved.has(id)) return;
+    if (note.closed || this.note.closed) return this.#take(id);
+    if (note.locked) this.#secret.add(id);
+    this.note = { ...this.note, ...note, text: this.note.text, steps: this.note.steps };
+    if (note.text === this.text) return;
+    this.past = null;
+    this.replaceText(note.text);
+  }
+  changedElsewhere = (id: string) =>
+    this.#do(async () => {
+      await this.refresh();
+      if (id === this.note?.id) await this.#again();
+    });
+  imported = () =>
+    this.#do(async () => {
+      await this.refresh();
+      await this.#again();
+    });
 
   /** Opens a note from anywhere, also if the list does not have it. */
   async reveal(id: string) {
@@ -267,9 +306,10 @@ class App {
       await this.#leave();
       const place: Place = this.place.kind === 'deleted' ? { kind: 'all' } : this.place;
       const id = await api.createNote(place);
-      await this.refresh(place);
       this.#opened++;
+      // Before the list: whoever sees the new note there may already be typing.
       await this.#take(id);
+      await this.refresh(place);
       setTimeout(() => this.focusNote());
     });
   }
@@ -400,9 +440,11 @@ class App {
     await this.#do(async () => {
       await this.flush();
       const text = await api.restoreVersion(note.id, version.id);
+      this.say(t('versionRestored'));
+      // Another note may be open by now.
+      if (this.note?.id !== note.id) return this.forget([note.id]);
       this.past = null;
       this.replaceText(text);
-      this.say(t('versionRestored'));
     });
   }
 
@@ -444,6 +486,8 @@ class App {
     const run = async () => {
       await this.#change(async () => {
         await api.setLocked(ids, locked);
+        // The editor may remember them from before.
+        if (locked) for (const id of ids) this.#secret.add(id);
         if (this.note && ids.includes(this.note.id)) await this.#take(this.note.id);
         this.say(locked ? t(ids.length === 1 ? 'lockedOne' : 'lockedMany', { n: ids.length }) : t(ids.length === 1 ? 'unlockedOne' : 'unlockedMany', { n: ids.length }));
       });
@@ -459,6 +503,7 @@ class App {
     await this.#do(async () => {
       await this.refresh();
       if (this.note?.closed) await this.#take(this.note.id);
+      if (this.unsaved) await this.flush();
     });
   }
 
@@ -510,12 +555,13 @@ class App {
   }
 
   /** Shows the window of macOS to print or save as PDF. */
-  async print(scope: Scope, locked = true) {
+  async print(scope: Scope, locked = true, warned = false) {
     this.dialog = null;
     await this.#do(async () => {
       await this.flush();
       const notes = await api.scopeNotes(scope, locked);
       if (!notes.length) return this.say(t('nothingToPrint'));
+      if (!warned && notes.some((note) => note.locked)) return this.ask({ title: t('printLockedTitle'), text: t('printLockedText'), action: t('print'), run: () => this.print(scope, locked, true) });
       const { printed } = await import('./print');
       await printed(notes);
       await api.print();
@@ -539,7 +585,8 @@ class App {
       this.update = await api.updateStatus();
       if (this.update.phase !== 'installed') return;
       await this.flush();
-      if (!this.unsaved) await api.restart();
+      if (this.unsaved) await api.stay();
+      else await api.restart();
     });
 
   // The rest

@@ -6,6 +6,11 @@ import type { AppError, Chosen, Events, Keep, Language, LoginItem, Note, Page, P
 export interface Api {
   /** Shows the window. */
   ready(): Promise<void>;
+  /** The window heard that the user wants to quit, and saves first. */
+  leaving(): Promise<void>;
+  /** Something could not be saved: shows the window. */
+  stay(): Promise<void>;
+  quickSaved(saved: boolean): Promise<void>;
   quit(): Promise<void>;
   on<K extends keyof Events>(event: K, run: (value: Events[K]) => void): Promise<() => void>;
   settings(): Promise<Settings>;
@@ -73,6 +78,9 @@ export interface Api {
 
 const native: Api = {
   ready: () => invoke('ready'),
+  leaving: () => invoke('leaving'),
+  stay: () => invoke('stay'),
+  quickSaved: (saved) => invoke('quick_saved', { saved }),
   quit: () => invoke('quit'),
   on: (event, run) => listen<Events[typeof event]>(event, ({ payload }) => run(payload)),
   settings: () => invoke('settings'),

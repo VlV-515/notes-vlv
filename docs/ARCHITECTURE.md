@@ -17,6 +17,7 @@ own copy of the rules.
 | `text.rs` | Title, preview, tags and links from the Markdown, and search without accents |
 | `commands.rs`, `desk.rs`, `extras.rs`, `files.rs` | What the interface can call |
 | `update.rs` | Updates, the only use of the network |
+| `leave.rs` | Quitting and restarting, once both windows saved |
 | `menu.rs`, `tray.rs` | The menu bar of the app, and its icon at the right |
 | `macos/` | The panel of the quick note and the login item. The only place with `unsafe` |
 | `cheatsheet/` | The note that explains the app, in both languages |

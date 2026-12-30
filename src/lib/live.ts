@@ -165,7 +165,7 @@ export function decorate(state: EditorState, focused: boolean, visible: readonly
         if (name === 'ListMark') {
           const { from, text } = state.doc.lineAt(node.from);
           const before = text.slice(0, node.from - from);
-          if (/^(?:\s{0,3}> ?)*\s+$/.test(before)) put(indent, from + before.trimEnd().length + (before.includes('>') ? 1 : 0), node.from);
+          if (/^(?:\s{0,3}>)*\s+$/.test(before)) put(indent, from + before.trimEnd().length + (before.includes('>') ? 1 : 0), node.from);
         }
         if (line) {
           const last = Math.min(node.to, to);

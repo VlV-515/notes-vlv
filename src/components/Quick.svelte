@@ -33,9 +33,14 @@
     saving = saving.then(async () => {
       if (text === saved) return;
       try {
-        id ??= await api.createNote({ kind: 'all' });
         const writing = text;
-        await api.saveNote(id, writing, null);
+        try {
+          await api.saveNote((id ??= await api.createNote({ kind: 'all' })), writing, null);
+        } catch (failure) {
+          if (!['deleted', 'missing'].includes(asError(failure).code)) throw failure;
+          // Deleted in the window: what is written goes on in another one.
+          await api.saveNote((id = await api.createNote({ kind: 'all' })), writing, null);
+        }
         saved = writing;
         error = '';
       } catch (failure) {
@@ -48,19 +53,30 @@
   async function finish(): Promise<string | null> {
     await save();
     if (text !== saved) return null;
-    const done = id;
-    [id, text, saved, empty] = [null, '', '', true];
+    // An image that did not come in may have left a note where nothing was written.
+    const done = id && (await api.discardEmpty(id).catch(() => false)) ? null : id;
+    [id, text, saved, empty, error] = [null, '', '', true, ''];
     editor.forget(['quick']);
     editor.open('quick', '');
     return done;
   }
   async function close() {
     await finish();
-    if (!error) await api.hideQuick();
+    // What cannot be saved stays in sight.
+    if (text === saved) await api.hideQuick();
   }
   async function open() {
     const done = await finish();
     if (done) await api.openInMain(done);
+  }
+
+  /** The same note changed in the window. */
+  async function changed(note: string) {
+    if (note !== id || text !== saved) return;
+    const now = await api.note(note).catch(() => null);
+    if (!now || now.closed || note !== id || text !== saved || now.text === text) return;
+    saved = now.text;
+    editor.replace(now.text);
   }
 
   async function addImage(file: File): Promise<string | null> {
@@ -97,7 +113,8 @@
     shown();
     api.on('quick-shown', shown);
     api.on('quick-close', close);
-    api.on('quick-save', save);
+    api.on('quick-save', () => save().then(() => api.quickSaved(text === saved)));
+    api.on('changed', changed);
   });
 
   function onkeydown(event: KeyboardEvent) {

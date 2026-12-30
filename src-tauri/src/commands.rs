@@ -8,7 +8,6 @@ use crate::{MAIN, show};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 
@@ -69,6 +68,23 @@ pub fn report(app: AppHandle, text: String, last: bool) {
     }
 }
 
+#[cfg(debug_assertions)]
+static BROKEN: AtomicBool = AtomicBool::new(false);
+
+/// Saving fails while it is on, for the tests.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn break_saving(on: bool) {
+    BROKEN.store(on, Ordering::SeqCst);
+}
+
+/// Quits as the menu does, for the tests.
+#[cfg(debug_assertions)]
+#[tauri::command]
+pub fn ask_to_quit(app: AppHandle) {
+    crate::leave::ask(&app);
+}
+
 /// Runs in the window of the quick note, for the tests.
 #[cfg(debug_assertions)]
 #[tauri::command]
@@ -76,15 +92,6 @@ pub fn in_quick(app: AppHandle, script: String) -> Result<()> {
     use tauri::Manager;
     let window = app.get_webview_window(quick::LABEL).ok_or_else(|| AppError::new("missing", ""))?;
     window.eval(script).map_err(|error| AppError::new("unknown", error.to_string()))
-}
-
-#[tauri::command]
-pub fn quit(app: AppHandle) {
-    if quick::is_visible(&app) {
-        // It was told to save, and that takes an instant.
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    app.exit(0);
 }
 
 #[tauri::command(async)]
@@ -104,10 +111,14 @@ pub fn create_note(notes: State<Notes>, place: Place) -> Result<String> {
 
 #[tauri::command(async)]
 pub fn save_note(window: WebviewWindow, notes: State<Notes>, id: String, text: String, steps: Option<String>) -> Result<()> {
-    notes.with(|store| store.save_note(&id, &text, steps.as_deref()))?;
-    if window.label() == quick::LABEL {
-        let _ = window.emit_to(MAIN, "changed", ());
+    #[cfg(debug_assertions)]
+    if BROKEN.load(Ordering::SeqCst) {
+        return Err(AppError::new("store", "fictional"));
     }
+    notes.with(|store| store.save_note(&id, &text, steps.as_deref()))?;
+    // The other window may show the same note.
+    let other = if window.label() == quick::LABEL { MAIN } else { quick::LABEL };
+    let _ = window.emit_to(other, "changed", id);
     Ok(())
 }
 

@@ -20,7 +20,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 const FORMAT: u32 = 1;
 const NOTES: &str = "notes.json";
-const LONGEST: u64 = 1 << 30;
+const LONGEST: u64 = 256 << 20;
+const LONGEST_TEXT: u64 = 20 << 20;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", content = "ids")]
@@ -276,8 +277,12 @@ impl Store {
 
     /// A Markdown or text file as a new note. Its images come too if they are beside it.
     pub fn import_text(&self, file: &Path) -> Result<String> {
+        // Its size first: reading a huge file already hurts.
+        if std::fs::metadata(file)?.len() > LONGEST_TEXT {
+            return Err(bad_file());
+        }
         let bytes = std::fs::read(file)?;
-        if bytes.len() as u64 > 20 << 20 || bytes.contains(&0) {
+        if bytes.contains(&0) {
             return Err(bad_file());
         }
         // Old files may not be UTF-8. In Latin-1 each byte is a letter.
@@ -300,6 +305,9 @@ impl Store {
                     let path = dir.join(address.replace("%20", " ")).canonicalize().ok();
                     // Never from outside of the folder of the file.
                     let Some(path) = path.filter(|path| path.starts_with(&dir) && path.is_file()) else { continue };
+                    if std::fs::metadata(&path).map_or(true, |data| data.len() > super::images::LARGEST as u64) {
+                        continue;
+                    }
                     let Ok(data) = std::fs::read(path) else { continue };
                     let image = new_id();
                     if self.put_image(&row, &image, &data).is_ok() {
@@ -315,14 +323,16 @@ impl Store {
     }
 }
 
-/// Addresses of the images of a Markdown text that can be files.
+/// Addresses of the images of a Markdown text that can be files, each one once.
 fn image_files(text: &str) -> Vec<String> {
-    let mut found = Vec::new();
+    let mut found: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for (at, _) in text.match_indices("![") {
         let address = text[at..].split_once("](").and_then(|(name, rest)| if name.contains('\n') { None } else { rest.split_once(')') });
         if let Some((address, _)) = address
             && !address.contains(':')
             && !address.contains('\n')
+            && seen.insert(address)
         {
             found.push(address.to_owned());
         }
@@ -348,16 +358,27 @@ pub fn free_name(dir: &Path, name: &str, extension: &str) -> std::path::PathBuf 
 pub struct Incoming {
     zip: ZipArchive<File>,
     bundle: Bundle,
+    /// Images are stored as they are, so together they cannot take much more than the file.
+    most: u64,
 }
 
 impl Incoming {
     pub fn read(file: File) -> Result<Self> {
+        let most = file.metadata()?.len().saturating_mul(2).saturating_add(32 << 20);
         let mut zip = ZipArchive::new(file)?;
         let mut json = String::new();
-        zip.by_name(NOTES)?.take(LONGEST).read_to_string(&mut json).map_err(|_| bad_file())?;
+        zip.by_name(NOTES)?.take(LONGEST + 1).read_to_string(&mut json).map_err(|_| bad_file())?;
+        if json.len() as u64 > LONGEST {
+            return Err(bad_file());
+        }
         let bundle: Bundle = serde_json::from_str(&json).map_err(|_| bad_file())?;
         if bundle.format > FORMAT {
             return Err(AppError::new("newer_file", ""));
+        }
+        // Repeated, one note could fill the disk with its copies.
+        let mut seen = HashSet::new();
+        if !bundle.notes.iter().all(|note| seen.insert(note.id.as_str())) {
+            return Err(bad_file());
         }
         let is_id = |id: &String| uuid::Uuid::try_parse(id).is_ok();
         let good = bundle.folders.iter().all(|one| is_id(&one.id) && !one.name.trim().is_empty())
@@ -367,7 +388,7 @@ impl Incoming {
                 let locked = one.body.secret.is_some();
                 (!locked || bundle.lock.is_some()) && one.versions.iter().all(|version| version.body.secret.is_some() == locked)
             });
-        if good { Ok(Self { zip, bundle }) } else { Err(bad_file()) }
+        if good { Ok(Self { zip, bundle, most }) } else { Err(bad_file()) }
     }
 
     pub fn info(&self, store: &Store) -> Result<Info> {
@@ -388,40 +409,56 @@ impl Incoming {
             images: notes.iter().map(|note| note.images.len()).sum(),
             locked,
             existing,
-            password: locked > 0 && self.other_lock(store)?,
+            password: locked > 0 && !self.same_lock(store)?,
         })
     }
 
-    /// The locked notes here have another key.
-    fn other_lock(&self, store: &Store) -> Result<bool> {
-        Ok(match (store.lock()?, &self.bundle.lock) {
-            (Some(own), Some(file)) => own.id != file.id,
-            _ => false,
-        })
+    /// The locked notes here have the same key. If there is none here, the password of the file
+    /// is asked for too: otherwise it could leave this Mac with one that nobody here knows.
+    fn same_lock(&self, store: &Store) -> Result<bool> {
+        Ok(store.lock()?.zip(self.bundle.lock.as_ref()).is_some_and(|(own, file)| own.id == file.id))
     }
 
     /// Everything comes in or nothing does. Returns how many notes were added or changed.
-    pub fn import(&mut self, store: &Store, how: &Taken) -> Result<usize> {
+    pub fn import(&mut self, store: &mut Store, how: &Taken) -> Result<usize> {
         let locked = how.locked && self.bundle.notes.iter().any(|note| note.body.secret.is_some());
-        let other = if locked && self.other_lock(store)? {
-            // These are sealed again with the key of this Mac.
-            store.key()?;
+        let first = store.lock()?.is_none();
+        let mut other = None;
+        if locked && !self.same_lock(store)? {
+            if !first {
+                // These are sealed again with the key of this Mac.
+                store.key()?;
+            }
             let password = how.password.as_deref().filter(|text| !text.is_empty()).ok_or_else(|| AppError::new("file_password", ""))?;
             let lock = self.bundle.lock.as_ref().ok_or_else(bad_file)?;
             let key = lock.open(password).map_err(|error| if error.code == "password" { AppError::new("file_password", "") } else { error })?;
-            Some(key)
-        } else {
-            None
-        };
+            if first {
+                (store.key, store.used) = (Some(key), now());
+            } else {
+                other = Some(key);
+            }
+        }
+        let done = self.bring(store, how, first && locked, other.as_ref());
+        if done.is_err() && first {
+            store.close_vault();
+        } else if locked {
+            // A note that could be read here may be locked now.
+            store.forget_readable()?;
+        }
+        done
+    }
+
+    fn bring(&mut self, store: &Store, how: &Taken, take_lock: bool, other: Option<&Key>) -> Result<usize> {
         store.whole(|| {
-            if locked && store.lock()?.is_none() {
+            if take_lock {
                 store.save_lock(self.bundle.lock.as_ref().ok_or_else(bad_file)?)?;
             }
             let folders = self.bring_folders(store, how)?;
             let mut ids: HashMap<&str, String> = HashMap::new();
             let mut count = 0;
+            let mut left = self.most;
             for note in self.bundle.notes.iter().rev().filter(|note| how.locked || note.body.secret.is_none()) {
-                let (id, changed) = bring_note(store, &mut self.zip, note, &folders, how, other.as_ref())?;
+                let (id, changed) = bring_note(store, (&mut self.zip, &mut left), note, &folders, how, other)?;
                 count += usize::from(changed);
                 ids.insert(&note.id, id);
             }
@@ -509,7 +546,7 @@ impl Store {
 /// Returns its id here, and whether it changed something.
 fn bring_note(
     store: &Store,
-    zip: &mut ZipArchive<File>,
+    (zip, left): (&mut ZipArchive<File>, &mut u64),
     note: &NoteIn,
     folders: &HashMap<String, String>,
     how: &Taken,
@@ -551,9 +588,10 @@ fn bring_note(
     if how.history {
         bring_versions(store, note, &id, how, other)?;
     }
-    for image in &note.images {
+    for image in note.images.iter().collect::<HashSet<_>>() {
         let mut data = Vec::new();
         zip.by_name(&format!("images/{}/{image}", note.id))?.take(super::images::LARGEST as u64 + 1024).read_to_end(&mut data)?;
+        *left = left.checked_sub(data.len() as u64).ok_or_else(bad_file)?;
         let (kind, data) = if locked {
             let data = match other {
                 Some(key) => store.key()?.seal(&key.open(&data, "image")?, "image")?,
@@ -628,10 +666,10 @@ mod tests {
     fn a_file_brings_everything_to_another_mac() {
         let (_a, from, [one, two, image]) = full();
         let mut incoming = Incoming::read(file(&from, &ALL)).unwrap();
-        let (_b, to) = open();
+        let (_b, mut to) = open();
         let info = incoming.info(&to).unwrap();
         assert_eq!((info.notes, info.folders, info.versions, info.images, info.existing, info.password), (2, 2, 1, 1, 0, false));
-        assert_eq!(incoming.import(&to, &how(Conflict::Both)).unwrap(), 2);
+        assert_eq!(incoming.import(&mut to, &how(Conflict::Both)).unwrap(), 2);
         assert_eq!((to.note(&one).unwrap().text, to.image(&one, &image).unwrap()), (from.note(&one).unwrap().text, PNG.to_vec()));
         assert_eq!(to.version(&one, to.versions(&one).unwrap()[0].id).unwrap(), "# Lavender\n#plants");
         let view = to.view(Place::All, "").unwrap();
@@ -640,7 +678,7 @@ mod tests {
         assert_eq!(sorts, [Some(Sort::Title), None]);
         // Again: nothing new, nothing twice.
         for conflict in [Conflict::Both, Conflict::Replace, Conflict::Skip] {
-            assert_eq!(incoming.import(&to, &how(conflict)).unwrap(), 0);
+            assert_eq!(incoming.import(&mut to, &how(conflict)).unwrap(), 0);
         }
         assert_eq!((titles(&to, Place::All, "").len(), to.versions(&one).unwrap().len()), (2, 1));
     }
@@ -655,23 +693,23 @@ mod tests {
         assert_eq!(from.scope(&Scope::Folder(folder)).unwrap().len(), 1);
 
         let mut incoming = Incoming::read(file(&from, &ALL)).unwrap();
-        let (_b, to) = open();
-        incoming.import(&to, &Taken { history: false, ..how(Conflict::Both) }).unwrap();
+        let (_b, mut to) = open();
+        incoming.import(&mut to, &Taken { history: false, ..how(Conflict::Both) }).unwrap();
         assert!(to.versions(&one).unwrap().is_empty() && to.has(&two).unwrap());
     }
 
     #[test]
     fn a_note_that_exists_is_kept_replaced_or_skipped() {
-        let (_a, store, [one, ..]) = full();
+        let (_a, mut store, [one, ..]) = full();
         let old = store.note(&one).unwrap().text;
         let mut incoming = Incoming::read(file(&store, &ALL)).unwrap();
         store.save_note_at(&one, "# Changed here", None, now() + 1_200_000).unwrap();
         assert_eq!(incoming.info(&store).unwrap().existing, 1);
-        assert_eq!(incoming.import(&store, &how(Conflict::Skip)).unwrap(), 0);
+        assert_eq!(incoming.import(&mut store, &how(Conflict::Skip)).unwrap(), 0);
         assert_eq!(store.note(&one).unwrap().text, "# Changed here");
-        assert_eq!(incoming.import(&store, &how(Conflict::Both)).unwrap(), 1);
+        assert_eq!(incoming.import(&mut store, &how(Conflict::Both)).unwrap(), 1);
         assert_eq!(titles(&store, Place::All, "").len(), 3);
-        assert_eq!(incoming.import(&store, &how(Conflict::Replace)).unwrap(), 1);
+        assert_eq!(incoming.import(&mut store, &how(Conflict::Replace)).unwrap(), 1);
         assert_eq!(store.note(&one).unwrap().text, old);
         let texts: Vec<_> = store.version_texts(&one).unwrap().into_iter().map(|(_, text)| text).collect();
         assert!(texts.iter().any(|text| text == "# Changed here"), "what was here is a version");
@@ -680,7 +718,7 @@ mod tests {
     #[test]
     fn old_versions_are_counted_and_can_stay_out() {
         let (_a, from, [one, ..]) = full();
-        let (_b, to) = open();
+        let (_b, mut to) = open();
         let mut query = tempfile::tempfile().unwrap();
         from.conn.execute("INSERT INTO versions (note, time, replaced, text) VALUES (?1, 5, 6, 'old')", [&one]).unwrap();
         let bundle = Bundle {
@@ -707,9 +745,9 @@ mod tests {
         zip.finish().unwrap();
         let mut incoming = Incoming::read(query).unwrap();
         assert_eq!(incoming.info(&to).unwrap().old, 1);
-        incoming.import(&to, &Taken { old: false, ..how(Conflict::Both) }).unwrap();
+        incoming.import(&mut to, &Taken { old: false, ..how(Conflict::Both) }).unwrap();
         assert_eq!(to.versions(&one).unwrap().len(), 1, "only the recent one");
-        incoming.import(&to, &how(Conflict::Both)).unwrap();
+        incoming.import(&mut to, &how(Conflict::Both)).unwrap();
         to.purge(now()).unwrap();
         assert_eq!(to.versions(&one).unwrap().len(), 2);
     }
@@ -727,12 +765,18 @@ mod tests {
         out.read_to_end(&mut bytes).unwrap();
         assert!(!bytes.windows(9).any(|part| part == b"fictional"));
 
-        // A Mac without a password takes the one of the file.
+        // A Mac without a password takes the one of the file, only from who knows it.
         let mut incoming = Incoming::read(out).unwrap();
         let (_b, mut to) = open();
+        let with = |password: &str| Taken { password: Some(password.into()), ..how(Conflict::Both) };
+        assert!(incoming.info(&to).unwrap().password);
+        assert_eq!(incoming.import(&mut to, &how(Conflict::Both)).unwrap_err().code, "file_password");
+        assert_eq!(incoming.import(&mut to, &with("fictional two")).unwrap_err().code, "file_password");
+        assert_eq!(to.view(Place::All, "").unwrap().vault, Vault::None);
+        incoming.import(&mut to, &with("fictional one")).unwrap();
         assert!(!incoming.info(&to).unwrap().password);
-        incoming.import(&to, &how(Conflict::Both)).unwrap();
-        assert_eq!(to.view(Place::All, "").unwrap().vault, Vault::Closed);
+        assert_eq!(to.view(Place::All, "").unwrap().vault, Vault::Open);
+        to.close_vault();
         to.open_vault("fictional one").unwrap();
         assert_eq!((to.note(&one).unwrap().text, to.image(&one, &image).unwrap()), (text.clone(), PNG.to_vec()));
         assert_eq!(to.versions(&one).unwrap().len(), 1);
@@ -741,19 +785,18 @@ mod tests {
         let (_c, mut to) = open();
         to.create_password("fictional two").unwrap();
         assert!(incoming.info(&to).unwrap().password);
-        assert_eq!(incoming.import(&to, &how(Conflict::Both)).unwrap_err().code, "file_password");
-        let with = |password: &str| Taken { password: Some(password.into()), ..how(Conflict::Both) };
-        assert_eq!(incoming.import(&to, &with("fictional two")).unwrap_err().code, "file_password");
+        assert_eq!(incoming.import(&mut to, &how(Conflict::Both)).unwrap_err().code, "file_password");
+        assert_eq!(incoming.import(&mut to, &with("fictional two")).unwrap_err().code, "file_password");
         assert!(titles(&to, Place::All, "").is_empty(), "nothing came in halfway");
         to.close_vault();
-        assert_eq!(incoming.import(&to, &with("fictional one")).unwrap_err().code, "locked");
+        assert_eq!(incoming.import(&mut to, &with("fictional one")).unwrap_err().code, "locked");
         to.open_vault("fictional two").unwrap();
-        incoming.import(&to, &with("fictional one")).unwrap();
+        incoming.import(&mut to, &with("fictional one")).unwrap();
         assert_eq!((to.note(&one).unwrap().text, to.image(&one, &image).unwrap()), (text, PNG.to_vec()));
 
         // Without the locked ones no password is needed.
-        let (_d, to) = open();
-        assert_eq!(incoming.import(&to, &Taken { locked: false, ..how(Conflict::Both) }).unwrap(), 1);
+        let (_d, mut to) = open();
+        assert_eq!(incoming.import(&mut to, &Taken { locked: false, ..how(Conflict::Both) }).unwrap(), 1);
         assert_eq!(to.view(Place::All, "").unwrap().vault, Vault::None);
     }
 
@@ -765,9 +808,9 @@ mod tests {
         store.save_note(&one, "# Only here", None).unwrap();
         store.set_locked(std::slice::from_ref(&one), true).unwrap();
         store.close_vault();
-        assert_eq!(incoming.import(&store, &how(Conflict::Replace)).unwrap_err().code, "locked");
+        assert_eq!(incoming.import(&mut store, &how(Conflict::Replace)).unwrap_err().code, "locked");
         store.open_vault("fictional one").unwrap();
-        incoming.import(&store, &how(Conflict::Replace)).unwrap();
+        incoming.import(&mut store, &how(Conflict::Replace)).unwrap();
         assert!(store.version_texts(&one).unwrap().iter().any(|(_, text)| text == "# Only here"));
     }
 
@@ -808,5 +851,35 @@ mod tests {
         assert_eq!(note.text, "# old\n\ncafé\n![](../../etc/hosts)");
         std::fs::write(dir.path().join("no.txt"), [0, 1, 2]).unwrap();
         assert_eq!(to.import_text(&dir.path().join("no.txt")).unwrap_err().code, "file");
+    }
+
+    #[test]
+    fn a_replaced_note_that_is_locked_now_cannot_be_read() {
+        let (dir, mut store) = open();
+        let id = add(&store, &Place::All, "Safe\nwords-to-hide");
+        let mut plain = Incoming::read(file(&store, &ALL)).unwrap();
+        store.create_password("fictional one").unwrap();
+        store.set_locked(std::slice::from_ref(&id), true).unwrap();
+        let mut incoming = Incoming::read(file(&store, &ALL)).unwrap();
+        plain.import(&mut store, &how(Conflict::Replace)).unwrap();
+        incoming.import(&mut store, &how(Conflict::Replace)).unwrap();
+        for file in std::fs::read_dir(dir.path()).unwrap() {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            assert!(!bytes.windows(13).any(|part| part == b"words-to-hide"));
+        }
+    }
+
+    #[test]
+    fn a_file_cannot_repeat_things_to_fill_the_disk() {
+        assert_eq!(image_files("![](a.png) ![](a.png) ![](b.png)"), ["a.png", "b.png"]);
+        let (_a, store, _) = full();
+        let mut zip = ZipArchive::new(file(&store, &ALL)).unwrap();
+        let mut bundle: Bundle = serde_json::from_reader(zip.by_name(NOTES).unwrap()).unwrap();
+        let copy = serde_json::from_value(serde_json::to_value(&bundle.notes[0]).unwrap()).unwrap();
+        bundle.notes.push(copy);
+        let mut out = ZipWriter::new(tempfile::tempfile().unwrap());
+        out.start_file(NOTES, SimpleFileOptions::default()).unwrap();
+        serde_json::to_writer(&mut out, &bundle).unwrap();
+        assert_eq!(Incoming::read(out.finish().unwrap()).err().unwrap().code, "file");
     }
 }

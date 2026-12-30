@@ -69,6 +69,8 @@ impl Store {
         let key = lock.open(secret)?;
         lock.set_password(&key, password)?;
         self.save_lock(&lock)?;
+        // The old password must not open what stays there.
+        self.forget_readable()?;
         (self.key, self.used) = (Some(key), now());
         Ok(())
     }
@@ -77,6 +79,7 @@ impl Store {
         let mut lock = self.need_lock()?;
         let recovery = lock.renew_recovery(&lock.open(password)?)?;
         self.save_lock(&lock)?;
+        self.forget_readable()?;
         Ok(recovery)
     }
 
@@ -86,9 +89,14 @@ impl Store {
         self.key()?;
         self.whole(|| ids.iter().try_for_each(|id| self.set_locked_one(id, locked)))?;
         if locked {
-            // The file that SQLite writes first still has what was readable.
-            self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+            self.forget_readable()?;
         }
+        Ok(())
+    }
+
+    /// The file that SQLite writes first still has what was there before.
+    pub(super) fn forget_readable(&self) -> Result<()> {
+        self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())
     }
 

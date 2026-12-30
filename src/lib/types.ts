@@ -93,7 +93,8 @@ export type MenuEvent =
 /** What Rust says on its own. */
 export interface Events {
   menu: MenuEvent;
-  changed: null;
+  /** The other window saved this note. */
+  changed: string;
   'vault-closed': null;
   'update-changed': null;
   'open-note': string;

@@ -3,8 +3,7 @@
 
 use crate::macos::quick;
 use crate::models::Language;
-use crate::{MAIN, show};
-use std::time::Duration;
+use crate::{MAIN, leave, show};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter};
 
@@ -92,16 +91,8 @@ pub fn on_event(app: &AppHandle, id: &str) {
         return quick::show(app);
     }
     if id == "quit" {
-        // It may also have something to save.
-        let _ = app.emit_to(quick::LABEL, "quick-save", ());
-        // The interface first saves what was just written, and then calls `quit`.
-        let handle = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(2));
-            handle.exit(0);
-        });
-    } else {
-        show(app);
+        return leave::ask(app);
     }
+    show(app);
     let _ = app.emit_to(MAIN, "menu", id);
 }

@@ -17,7 +17,8 @@ export interface Toggles {
   depths: Map<number, number>;
 }
 
-const HEAD = /^((?:\s{0,3}> ?)+)\[!toggle\]([+-]) ?/;
+// The space goes in one place only: with two, a long line takes forever.
+const HEAD = /^((?:\s{0,3}>)+ ?)\[!toggle\]([+-]) ?/;
 const PREFIX = /^(?:\s{0,3}>)*/;
 const count = (prefix: string) => prefix.split('>').length - 1;
 

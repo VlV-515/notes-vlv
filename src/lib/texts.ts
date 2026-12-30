@@ -150,6 +150,8 @@ const files = {
   importText: ['A file of this app, Markdown or text', 'Un archivo de esta app, Markdown o texto'],
   printMenu: ['Print or save as PDF…', 'Imprimir o guardar como PDF…'],
   print: ['Print or save as PDF', 'Imprimir o guardar como PDF'],
+  printLockedTitle: ['Print locked notes?', '¿Imprimir notas bloqueadas?'],
+  printLockedText: ['On paper or in a PDF, anyone can read what they say.', 'En papel o en un PDF, cualquiera puede leer lo que dicen.'],
   nothingToPrint: ['There is nothing to print', 'No hay nada que imprimir'],
   what: ['Notes', 'Notas'],
   thisNote: ['This note', 'Esta nota'],

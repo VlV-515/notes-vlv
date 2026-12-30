@@ -18,6 +18,7 @@ description: Build, fix, test and package Notes vlv, the macOS app for Markdown 
 | A block of the `/` menu | `COMMANDS` in `src/lib/complete.ts`, `insert` in `editor.ts`, `menus.ts` |
 | How the formatted view looks | `src/lib/live.ts`, `blocks.ts`, `editor.css` |
 | Quick note, menu bar, login | `desk.rs`, `tray.rs`, `macos/`, `src/components/Quick.svelte` |
+| Quitting without losing anything | `leave.rs`, `quit` in `app.svelte.ts` |
 | Updates | `update.rs`, `Updates.svelte`, `docs/release.md` |
 | A setting | `Settings` in `models.rs` and `types.ts`, `Settings.svelte` |
 | An action or shared state | `src/lib/app.svelte.ts` |

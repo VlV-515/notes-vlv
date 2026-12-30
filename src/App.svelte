@@ -24,7 +24,7 @@
   // Not in an animation frame: a hidden window has none.
   app.start().finally(() => setTimeout(() => api.ready()));
   api.on('menu', onMenu);
-  api.on('changed', () => app.refresh());
+  api.on('changed', app.changedElsewhere);
   api.on('open-note', (id) => app.refresh().then(() => app.reveal(id)));
   api.on('vault-closed', app.vaultClosed);
   api.on('update-changed', app.loadUpdate);

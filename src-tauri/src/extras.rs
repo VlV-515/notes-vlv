@@ -107,7 +107,7 @@ pub fn renew_recovery(notes: State<Notes>, password: String) -> Result<String> {
 }
 
 /// Closes the locked notes when nobody uses them. It only runs while they are open.
-fn watch(app: AppHandle) {
+pub fn watch(app: AppHandle) {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;

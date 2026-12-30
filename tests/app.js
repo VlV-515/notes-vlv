@@ -212,6 +212,8 @@
       for (let at = 0; at < scroller.scrollHeight; at += 300) {
         scroller.scrollTop = at;
         await pause(60);
+        // The colors of a language arrive after its code.
+        if (document.querySelector('.cm-code-head')) await until('the colors', () => document.querySelector('.tok-keyword'));
         for (const one of ['.cm-arrow', '.cm-box', '.tok-keyword', '.cm-code-head', '.cm-inline', '.cm-link', '.cm-tag']) if (document.querySelector(one)) seen.add(one);
       }
       equal(seen.size, 7);
@@ -377,6 +379,62 @@
       await pause(100);
       await inside(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))`);
       await until('the note in the list', () => row('From the quick note'));
+    });
+    await check('a note open in both windows says the same in both', async () => {
+      const inside = (script) => invoke('in_quick', { script });
+      const write = (words) => inside(`document.querySelector('.cm-content').focus(); document.execCommand('insertText', false, '${words}')`);
+      await invoke('quick');
+      await pause(400);
+      await write('Shared');
+      await click(await until('the note in the list', () => row('Shared')));
+      await until('its text', () => text().includes('Shared'));
+      await write(' from the panel');
+      await until('the new text here', () => text().includes('from the panel'));
+      getSelection().selectAllChildren(document.querySelector('.cm-content'));
+      getSelection().collapseToEnd();
+      await type(' and the window');
+      await until('both on disk', async () => /panel.*window|window.*panel/s.test((await saved(titles()[1])) ?? '') || (await stored()).some((one) => /panel.*window|window.*panel/.test(one.title)));
+      await pause(300);
+      await inside(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))`);
+      await pause(400);
+      if (!(await stored()).some((one) => one.title.includes('panel') && one.title.includes('window'))) throw new Error('one replaced the other');
+    });
+    await check('replacing the open note with the one of a file shows it', async () => {
+      await click(row('Books to read') ?? (await until('the note', () => row('Books to read'))));
+      const { id } = (await stored()).find((one) => one.title === 'Books to read');
+      await invoke('note', { id });
+      await menu('import');
+      const select = await until('the choice', () => document.querySelector('#conflict'));
+      select.value = 'replace';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await pause(50);
+      await click('Import');
+      await until('it ended', () => !document.querySelector('dialog[open]'));
+      await until('the text of the file', () => text().includes('library'));
+    });
+    await check('nothing takes the place of the window', async () => {
+      location.href = 'http://127.0.0.1:9/';
+      await pause(400);
+      if (!row('Books to read')) throw new Error('the window went away');
+    });
+    await check('quitting waits when something could not be saved', async () => {
+      await invoke('break_saving', { on: true });
+      await click(row('Packing list'));
+      await until('the note', () => text().includes('Jacket'));
+      await type('Kept in memory');
+      await until('the notice', () => document.body.innerText.includes('could not be saved'));
+      await click(row('Garden ideas'));
+      await until('the other note', () => text().includes('Lavender'));
+      await click(row('Packing list'));
+      await until('what was written', () => text().includes('Kept in memory'));
+      await invoke('ask_to_quit');
+      await pause(3600);
+      if (!text().includes('Kept in memory')) throw new Error('gone');
+      await invoke('break_saving', { on: false });
+      await click('Try again');
+      await until('it on disk', async () => {
+        for (const { id } of await stored()) if ((await invoke('note', { id })).text.includes('Kept in memory')) return true;
+      });
     });
     await check('the time of the history and the other settings are kept', async () => {
       await menu('settings');

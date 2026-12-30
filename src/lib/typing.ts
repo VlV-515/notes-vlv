@@ -83,7 +83,7 @@ export function enter(state: EditorState): TransactionSpec | null {
   }
 
   if (at !== line.to) return null;
-  const fence = /^((?:\s{0,3}> ?)*\s*(?:[-*+] )?)(`{3,}|~{3,})[^`]*$/.exec(line.text);
+  const fence = /^((?:\s{0,3}>)*\s*(?:[-*+] )?)(`{3,}|~{3,})[^`]*$/.exec(line.text);
   if (fence) {
     const node = syntaxTree(state).resolveInner(line.from + fence[1]!.length, 1);
     const block = node.name === 'FencedCode' ? node : node.parent;

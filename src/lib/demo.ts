@@ -69,6 +69,9 @@ const place = (note: Note, other: string, after: boolean) => {
 
 export const demo: Api = {
   ready: async () => {},
+  leaving: async () => {},
+  stay: async () => {},
+  quickSaved: async () => {},
   quit: async () => {},
   on: async () => () => {},
   settings: async () => ({ ...settings }),

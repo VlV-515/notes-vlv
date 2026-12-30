@@ -55,7 +55,8 @@ class Page {
 
   link(address: string, text: string, into: HTMLElement) {
     const link = make('a', into);
-    if (/^(https?:|mailto:)/i.test(address)) link.setAttribute('href', address);
+    // In the app a link would take the place of the window. The editor opens them in the browser.
+    if (this.note && /^(https?:|mailto:)/i.test(address)) link.setAttribute('href', address);
     link.append(text);
     return link;
   }

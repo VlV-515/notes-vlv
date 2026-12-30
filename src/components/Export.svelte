@@ -37,7 +37,7 @@
       const back = { kind: 'export', scope } as const;
       return void (app.dialog = { kind: 'vault', mode: 'open', then: () => (app.dialog = back) });
     }
-    if (format === 'pdf') return void app.print(chosen, locked);
+    if (format === 'pdf') return void app.print(chosen, locked, true);
     busy = true;
     error = '';
     try {

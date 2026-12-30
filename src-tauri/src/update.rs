@@ -256,12 +256,9 @@ pub async fn install_update(app: AppHandle) {
     }
 }
 
-/// After an update, once the interface saved everything.
-#[tauri::command]
-pub fn restart(app: AppHandle) {
-    if lock(&app.state::<Updates>().0).status.phase == Phase::Installed {
-        app.request_restart();
-    }
+/// The new version is in its place and waits for a restart.
+pub fn is_installed(app: &AppHandle) -> bool {
+    lock(&app.state::<Updates>().0).status.phase == Phase::Installed
 }
 
 fn stop(app: &AppHandle, phase: Phase, error: AppError) {
