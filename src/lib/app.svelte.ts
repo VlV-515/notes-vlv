@@ -381,12 +381,17 @@ class App {
       if (note.id === this.note?.id) await this.#see(versions, versions.length - 1);
     });
   }
-  seeVersion = (at: number) => this.#do(() => this.#see(this.past!.versions, at));
+  seeVersion = (at: number) =>
+    this.#do(async () => {
+      if (this.past) await this.#see(this.past.versions, at);
+    });
+  #turn = 0;
   async #see(versions: Version[], at: number) {
     const id = this.note!.id;
-    // The slider answers at once, and the text comes after.
+    const turn = ++this.#turn;
     const text = versions[at] ? await api.version(id, versions[at].id) : this.text;
-    if (this.note?.id === id) this.past = { versions, at, text, now: this.text };
+    // Moving the slider fast asks for several. Only the last one counts.
+    if (this.note?.id === id && turn === this.#turn) this.past = { versions, at, text, now: this.text };
   }
   async restoreVersion() {
     const { note, past } = this;

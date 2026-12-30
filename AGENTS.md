@@ -9,15 +9,16 @@ closing the app. `docs/ROADMAP.md` says what each version brings.
 ## Start here
 
 - `docs/ARCHITECTURE.md`: where each thing lives, and why.
-- `docs/commands.md`: run, check and package.
+- `docs/commands.md`: run, check and package. `docs/release.md`: publish.
+- `.claude/rules/`: what keeps the notes safe, and the interface consistent.
 
 ## Rules
 
 - Notes are private. Never log, print or send what they say, and never open the real ones:
   tests and development use `NOTES_DATA_DIR`. Development builds do not start without it.
 - Rust decides and validates. The interface sends ids, never paths.
-- No network, accounts or telemetry. Updates will be the only exception, in v0.7.0.
-- A change to the tables needs a new `VERSION` in `store.rs` and a step from the previous one.
+- No network, accounts or telemetry. Updates are the only exception.
+- A change to the tables needs a new `VERSION` in `store/mod.rs` and a step from the previous one.
 - Deleting goes to Recently deleted. Deleting forever always asks.
 - Every visible text goes through `t()` and exists in English and Latin American Spanish.
 - Colors come from the variables of `src/app.css`. As text, use `accent-ink`, never `accent`.

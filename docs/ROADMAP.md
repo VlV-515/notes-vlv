@@ -1,6 +1,6 @@
 # Roadmap
 
-Every version can be used on its own. Numbers in parentheses are those of the feature
+Everything up to v0.8.0 is done. Numbers in parentheses are those of the feature
 table agreed in phase 0.
 
 ## v0.1.0 — Notes
@@ -24,6 +24,7 @@ table agreed in phase 0.
 ## v0.3.0 — Full Markdown
 
 - Tables (16), code with color (17), `/` menu (20), word count (22).
+- Lists that fold, and shortcuts such as `[]`, `>` and `*`. A cheat sheet the first time.
 
 ## v0.4.0 — Connect
 

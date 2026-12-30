@@ -1,6 +1,6 @@
 [package]
 name = "notes-vlv"
-version = "0.1.0"
+version = "0.8.0"
 description = "Private Markdown notes for macOS"
 authors = ["VlV"]
 license = "MIT"
