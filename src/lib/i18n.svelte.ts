@@ -143,6 +143,13 @@ export const keepText = (keep: Keep) => t(`keep.${keep}`);
 export const exact = (time: number) =>
   new Date(time).toLocaleString(language.current === 'es' ? 'es-MX' : 'en-US', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
+/** Like `moment`, and always with the time. */
+export function momentAndTime(time: number): string {
+  const hour = new Date(time).toLocaleTimeString(language.current === 'es' ? 'es-MX' : 'en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = moment(time);
+  return day === hour ? hour : `${day}, ${hour}`;
+}
+
 /** Time today, then yesterday, the day of the week, and the date. */
 export function moment(time: number, now = Date.now()): string {
   const locale = language.current === 'es' ? 'es-MX' : 'en-US';

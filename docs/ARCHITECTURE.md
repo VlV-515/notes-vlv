@@ -63,6 +63,7 @@ own copy of the rules.
 | `lib/app.svelte.ts` | State and actions |
 | `lib/api.ts`, `lib/demo.ts` | Calls to Rust, and the fictional answers for the browser |
 | `lib/editor.ts` | CodeMirror: undo steps of each note, keys, images and comparing versions |
+| `lib/changes.ts` | What changed from one version to the next, for the list of the history |
 | `lib/live.ts` | Formatted view: hides the signs of Markdown, except at the cursor |
 | `lib/blocks.ts`, `lib/table.ts`, `lib/toggles.ts` | Tables as a grid, and lists that fold |
 | `lib/typing.ts` | What `[]`, `>`, `*` and the others become, and Enter and Backspace |

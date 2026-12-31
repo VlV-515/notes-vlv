@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, Copy, Minus, Plus, RotateCcw } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Copy, Minus, PanelRight, Plus, RotateCcw } from '@lucide/svelte';
   import { app, type Past } from '../lib/app.svelte';
+  import type { Change } from '../lib/changes';
   import { compare } from '../lib/editor';
-  import { exact, moment, t } from '../lib/i18n.svelte';
+  import { exact, moment, momentAndTime, t } from '../lib/i18n.svelte';
+
+  import { untrack } from 'svelte';
 
   let { past }: { past: Past } = $props();
   let parent: HTMLElement;
@@ -15,6 +18,21 @@
   $effect(() => compare(parent, app.note?.id ?? '', past.text, past.now, t('textOf')));
   $effect(() => slider.focus());
 
+  // Moving through the versions keeps the same list.
+  const versions = $derived(past.versions);
+  let changes = $state.raw<Record<number, Change>>({});
+  let list = $state<HTMLElement>();
+  $effect(() => {
+    if (!app.changes || !versions) return;
+    let here = true;
+    untrack(() => {
+      changes = {};
+      app.tellChanges(past, (at, change) => (changes = { ...changes, [at]: change }), () => here);
+    });
+    return () => (here = false);
+  });
+  $effect(() => list?.querySelector(`[data-at="${past.at}"]`)?.scrollIntoView({ block: 'nearest' }));
+
   const step = (by: number) => app.seeVersion(Math.max(0, Math.min(last, past.at + by)));
   async function copy() {
     const chosen = getSelection()?.toString();
@@ -26,12 +44,40 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !app.dialog && (app.past = null)} />
 
 <div class="head">
-  <button class="plain" onclick={() => (app.past = null)}>{t('back')}</button>
-  <p class="grow cut" aria-live="polite"><strong>{isNow ? t('now') : exact(time)}</strong></p>
+  <button class="plain back" onclick={() => (app.past = null)}><ChevronLeft size={16} />{t('back')}</button>
+  <div class="grow title">
+    <p class="small muted">{t('history')}</p>
+    <p class="cut" aria-live="polite"><strong>{isNow ? t('now') : exact(time)}</strong></p>
+  </div>
+  <button class={['square', { on: app.changes }]} aria-label={t('changes')} aria-pressed={app.changes} title={t('changesHint')} onclick={() => (app.changes = !app.changes)}><PanelRight size={17} /></button>
   <button class="square" aria-label={t('copy')} title={t('copyHint')} onclick={copy}><Copy size={16} /></button>
   <button class="primary" disabled={isNow} onclick={() => app.restoreVersion()}><RotateCcw size={16} />{t('restore')}</button>
 </div>
-<div class="text" bind:this={parent}></div>
+<div class="middle">
+  <div class="text" bind:this={parent}></div>
+  {#if app.changes}
+    <aside aria-labelledby="changes-title">
+      <h2 id="changes-title" class="small muted">{t('changes')}</h2>
+      <ol bind:this={list}>
+        {#each { length: last + 1 } as _, i (last - i)}
+          {const at = $derived(last - i)}
+          {const change = $derived(changes[at])}
+          <li>
+            <button data-at={at} class={{ on: at === past.at }} aria-current={at === past.at} onclick={() => app.seeVersion(at)}>
+              <span class="when"><strong class="cut">{at === last ? t('now') : momentAndTime(versions[at]!.time)}</strong>
+                {#if change}<span class="count small">
+                  {#if change.added}<span class="comes" title={t('linesAdded', { n: change.added })}>+{change.added}</span>{/if}
+                  {#if change.removed}<span class="goes" title={t('linesRemoved', { n: change.removed })}>−{change.removed}</span>{/if}
+                </span>{/if}
+              </span>
+              <span class="small muted cut">{#if at === 0}{t('firstVersion')}{:else if change?.gone}<s>{change.words}</s>{:else}{change?.words}{/if}&nbsp;</span>
+            </button>
+          </li>
+        {/each}
+      </ol>
+    </aside>
+  {/if}
+</div>
 <div class="strip">
   <div class="line">
     <button class="square" aria-label={t('older')} title={t('older')} disabled={past.at === 0} onclick={() => step(-1)}><ChevronLeft size={18} /></button>
@@ -53,7 +99,21 @@
   .head .plain, .head .primary { height: 32px; padding: 0 12px; }
   .primary { display: flex; align-items: center; gap: 8px; }
   strong { color: var(--strong); }
-  .text { flex: 1; overflow: hidden; }
+  .back { display: flex; align-items: center; gap: 4px; flex: none; }
+  .head .back { padding: 0 12px 0 7px; }
+  .title { min-width: 0; padding-left: 12px; border-left: 1px solid var(--line); line-height: 1.3; }
+  .square.on { background: var(--raised); color: var(--accent-ink); }
+  .middle { flex: 1; display: flex; min-height: 0; }
+  .text { flex: 1; min-width: 0; overflow: hidden; }
+  aside { display: flex; flex-direction: column; flex: none; width: clamp(190px, 24vw, 260px); border-left: 1px solid var(--line); background: var(--panel); }
+  h2 { padding: 12px 16px 6px; font-weight: 600; }
+  ol { flex: 1; margin: 0; padding: 0 8px 8px; overflow-y: auto; list-style: none; }
+  li button { display: block; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: 8px; text-align: left; }
+  li button:hover { background: var(--raised); }
+  li .on { border-color: var(--accent); background: var(--raised); }
+  .when { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .count { display: flex; gap: 6px; flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
+  li .cut { display: block; }
   .strip { padding: 10px 14px 12px; border-top: 1px solid var(--line); background: var(--panel); }
   .line { display: flex; align-items: center; gap: 6px; }
   .track { flex: 1; }

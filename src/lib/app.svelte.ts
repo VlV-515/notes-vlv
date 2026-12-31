@@ -1,5 +1,6 @@
 /** What is on screen and what can be done. Components call this; they do not call Rust on their own. */
 import { api, asError } from './api';
+import { type Change, change } from './changes';
 import { fold } from './complete';
 import { keepText, language, t } from './i18n.svelte';
 import { forgetPictures } from './images';
@@ -35,6 +36,8 @@ class App {
   /** What the open note says now. */
   text = $state.raw('');
   past = $state.raw<Past | null>(null);
+  /** The list of changes beside the history. In a small window the text needs the room. */
+  changes = $state(typeof innerWidth === 'undefined' || innerWidth >= 1000);
   update = $state.raw<Update>({ phase: 'idle', version: null, notes: '', percent: 0, error: null });
   search = $state('');
   /** Several notes chosen at once. */
@@ -425,6 +428,20 @@ class App {
     this.#do(async () => {
       if (this.past) await this.#see(this.past.versions, at);
     });
+  /** What changed in each version, the newest first. The last place is now. Stops when `wanted` says no. */
+  async tellChanges({ versions, now }: Past, tell: (at: number, change: Change) => void, wanted: () => boolean) {
+    const id = this.note?.id;
+    if (!id) return;
+    await this.#do(async () => {
+      let after = now;
+      for (let at = versions.length; at > 0 && wanted(); at--) {
+        const before = await api.version(id, versions[at - 1]!.id);
+        if (!wanted()) return;
+        tell(at, change(before, after));
+        after = before;
+      }
+    });
+  }
   #turn = 0;
   async #see(versions: Version[], at: number) {
     const id = this.note!.id;

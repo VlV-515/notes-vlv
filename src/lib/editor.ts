@@ -315,6 +315,8 @@ export function compare(parent: HTMLElement, id: string, old: string, now: strin
     reading, noteId.of(() => id), live, blocks(false), EditorState.readOnly.of(true), EditorView.editable.of(false),
     EditorView.decorations.of(Decoration.set(parts, true)), EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
   ];
-  const view = new EditorView({ parent, state: EditorState.create({ doc: old, extensions }) });
+  // The first change comes into view: in a long note it may be far down.
+  const scrollTo = parts[0] && EditorView.scrollIntoView(parts[0].from, { y: 'center' });
+  const view = new EditorView({ parent, scrollTo, state: EditorState.create({ doc: old, extensions }) });
   return () => view.destroy();
 }

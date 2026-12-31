@@ -286,6 +286,15 @@
       await click('History');
       await until('the version', () => document.querySelector('.cm-gone, .cm-back') && document.querySelector('.strip'));
       if (document.querySelector('.cm-editor').offsetHeight < 200) throw new Error('the version does not show');
+      const places = await until('what changed', () => document.querySelector('aside .goes') && all('aside li button'));
+      equal(places[0].getAttribute('aria-current'), 'false');
+      await click(places[0]);
+      await until('now', () => document.querySelector('.head strong').textContent === 'Now' && places[0].getAttribute('aria-current') === 'true');
+      await click(places[1]);
+      await until('the version again', () => document.querySelector('.cm-gone, .cm-back'));
+      await click('Changes');
+      if (document.querySelector('#changes-title')) throw new Error('the list did not close');
+      await click('Changes');
       await click('Restore');
       await until('the text from before', () => !document.querySelector('.strip') && text().includes('Lavender'));
       await menu('undo');
