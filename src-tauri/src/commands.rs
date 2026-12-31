@@ -53,6 +53,10 @@ pub fn ready(app: AppHandle, quiet: State<Quiet>) {
     if let Some(script) = std::env::var_os("NOTES_SCRIPT").and_then(|file| std::fs::read_to_string(file).ok()) {
         use tauri::Manager;
         if let Some(window) = app.get_webview_window(MAIN) {
+            // macOS pauses a window that is fully covered, also by the one of another part.
+            let _ = window.set_always_on_top(true);
+            let aside = f64::from(std::process::id() % 8) * 40.0;
+            let _ = window.set_position(tauri::LogicalPosition::new(40.0 + aside, 60.0 + aside / 2.0));
             let _ = window.eval(script);
         }
     }

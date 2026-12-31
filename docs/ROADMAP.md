@@ -1,6 +1,6 @@
 # Roadmap
 
-Everything up to v0.8.0 is done. Numbers in parentheses are those of the feature
+Everything up to v1.0.0 is done. Numbers in parentheses are those of the feature
 table agreed in phase 0.
 
 ## v0.1.0 — Notes
@@ -54,6 +54,11 @@ table agreed in phase 0.
 
 - Review of the real app: both themes, both languages, smallest window, idle CPU and memory.
 - README, agent and human documentation, screenshots with fictional notes.
+
+## v1.0.0 — First public release
+
+- The history lists what each version changed, and compares two versions side by side.
+- Published on GitHub and SourceForge, with signed updates.
 
 ## Later
 

@@ -284,6 +284,9 @@
       await click(row('Garden ideas'));
       await until('the change', () => text().includes('roses'));
       await click('History');
+      // The way of comparing is remembered, also from another run.
+      const split = await until('the button', () => named('Side by side'));
+      if (split.getAttribute('aria-pressed') === 'true') await click('Side by side');
       await until('the version', () => document.querySelector('.cm-gone, .cm-back') && document.querySelector('.read'));
       if (document.querySelector('.cm-editor').offsetHeight < 200) throw new Error('the version does not show');
       const places = await until('what changed', () => document.querySelector('aside .goes') && all('aside li button'));
