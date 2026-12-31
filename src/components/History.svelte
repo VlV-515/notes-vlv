@@ -1,22 +1,29 @@
 <script lang="ts">
-  import { ChevronLeft, ChevronRight, Copy, Minus, PanelRight, Plus, RotateCcw } from '@lucide/svelte';
+  import { ChevronDown, ChevronLeft, ChevronUp, Columns2, Copy, Minus, PanelRight, Plus, RotateCcw } from '@lucide/svelte';
+  import { untrack } from 'svelte';
   import { app, type Past } from '../lib/app.svelte';
   import type { Change } from '../lib/changes';
-  import { compare } from '../lib/editor';
-  import { exact, moment, momentAndTime, t } from '../lib/i18n.svelte';
-
-  import { untrack } from 'svelte';
+  import { compare, sideBySide } from '../lib/editor';
+  import { exact, momentAndTime, t } from '../lib/i18n.svelte';
 
   let { past }: { past: Past } = $props();
   let parent: HTMLElement;
-  let slider: HTMLInputElement;
+  let width = $state(0);
+  /** Each column has room to read. */
+  const fits = $derived(width >= 560);
 
   const last = $derived(past.versions.length);
   const isNow = $derived(past.at === last);
   const time = $derived(isNow ? (app.note?.edited ?? 0) : past.versions[past.at]!.time);
 
-  $effect(() => compare(parent, app.note?.id ?? '', past.text, past.now, t('textOf')));
-  $effect(() => slider.focus());
+  const name = (at: number) => (at === last ? t('now') : momentAndTime(past.versions[at]!.time));
+  const pair = $derived(fits ? past.pair : null);
+
+  $effect(() => {
+    const id = app.note?.id ?? '';
+    if (pair) return sideBySide(parent, id, pair.before, pair.after, [name(pair.from), name(pair.from + 1)]);
+    return compare(parent, id, past.text, past.now, t('textOf'));
+  });
 
   // Moving through the versions keeps the same list.
   const versions = $derived(past.versions);
@@ -31,9 +38,21 @@
     });
     return () => (here = false);
   });
-  $effect(() => list?.querySelector(`[data-at="${past.at}"]`)?.scrollIntoView({ block: 'nearest' }));
+  $effect(() => {
+    const chosen = list?.querySelector<HTMLElement>(`[data-at="${past.at}"]`);
+    chosen?.scrollIntoView({ block: 'nearest' });
+    // The arrows go on from here.
+    if (!document.activeElement || document.activeElement === document.body || list?.contains(document.activeElement)) chosen?.focus();
+  });
 
   const step = (by: number) => app.seeVersion(Math.max(0, Math.min(last, past.at + by)));
+  /** The newest one is on top. */
+  function arrows(event: KeyboardEvent) {
+    const by = { ArrowUp: 1, ArrowDown: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    step(by);
+  }
   async function copy() {
     const chosen = getSelection()?.toString();
     await navigator.clipboard.writeText(chosen || past.text);
@@ -49,12 +68,24 @@
     <p class="small muted">{t('history')}</p>
     <p class="cut" aria-live="polite"><strong>{isNow ? t('now') : exact(time)}</strong></p>
   </div>
+  {#if !app.changes}
+    <button class="square" aria-label={t('newer')} title={t('newer')} disabled={isNow} onclick={() => step(1)}><ChevronUp size={18} /></button>
+    <button class="square" aria-label={t('older')} title={t('older')} disabled={past.at === 0} onclick={() => step(-1)}><ChevronDown size={18} /></button>
+  {/if}
+  <button class={['square', { on: app.split && fits }]} aria-label={t('sideBySide')} aria-pressed={app.split && fits} title={t(fits ? 'sideBySideHint' : 'sideBySideNarrow')} disabled={!fits} onclick={() => app.setSplit(!app.split)}><Columns2 size={17} /></button>
   <button class={['square', { on: app.changes }]} aria-label={t('changes')} aria-pressed={app.changes} title={t('changesHint')} onclick={() => (app.changes = !app.changes)}><PanelRight size={17} /></button>
   <button class="square" aria-label={t('copy')} title={t('copyHint')} onclick={copy}><Copy size={16} /></button>
   <button class="primary" disabled={isNow} onclick={() => app.restoreVersion()}><RotateCcw size={16} />{t('restore')}</button>
 </div>
 <div class="middle">
-  <div class="text" bind:this={parent}></div>
+  <div class="read" bind:clientWidth={width}>
+    {#if pair}
+      <div class="sides small"><strong class="cut">{name(pair.from)}</strong><strong class="cut">{name(pair.from + 1)}</strong></div>
+    {:else if !isNow}
+      <div class="key small"><span class="comes"><Plus size={13} />{t('comesBack')}</span><span class="goes"><Minus size={13} />{t('goesAway')}</span></div>
+    {/if}
+    <div class="text" bind:this={parent}></div>
+  </div>
   {#if app.changes}
     <aside aria-labelledby="changes-title">
       <h2 id="changes-title" class="small muted">{t('changes')}</h2>
@@ -63,7 +94,7 @@
           {const at = $derived(last - i)}
           {const change = $derived(changes[at])}
           <li>
-            <button data-at={at} class={{ on: at === past.at }} aria-current={at === past.at} onclick={() => app.seeVersion(at)}>
+            <button data-at={at} class={{ on: at === past.at }} aria-current={at === past.at} onclick={() => app.seeVersion(at)} onkeydown={arrows}>
               <span class="when"><strong class="cut">{at === last ? t('now') : momentAndTime(versions[at]!.time)}</strong>
                 {#if change}<span class="count small">
                   {#if change.added}<span class="comes" title={t('linesAdded', { n: change.added })}>+{change.added}</span>{/if}
@@ -78,21 +109,6 @@
     </aside>
   {/if}
 </div>
-<div class="strip">
-  <div class="line">
-    <button class="square" aria-label={t('older')} title={t('older')} disabled={past.at === 0} onclick={() => step(-1)}><ChevronLeft size={18} /></button>
-    <div class="track">
-      <input bind:this={slider} type="range" min="0" max={last} step="1" value={past.at} aria-label={t('history')} aria-valuetext={isNow ? t('now') : exact(time)} oninput={(event) => app.seeVersion(Number(event.currentTarget.value))} />
-      {#if last <= 60}<div class="ticks" aria-hidden="true">{#each { length: last + 1 } as _, i (i)}<i class={{ on: i === past.at }}></i>{/each}</div>{/if}
-    </div>
-    <button class="square" aria-label={t('newer')} title={t('newer')} disabled={isNow} onclick={() => step(1)}><ChevronRight size={18} /></button>
-  </div>
-  <div class="ends small muted">
-    <span>{moment(past.versions[0]!.time)}</span>
-    {#if !isNow}<span class="key"><span class="comes"><Plus size={13} />{t('comesBack')}</span><span class="goes"><Minus size={13} />{t('goesAway')}</span></span>{/if}
-    <span>{t('now')}</span>
-  </div>
-</div>
 
 <style>
   .head { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
@@ -104,7 +120,14 @@
   .title { min-width: 0; padding-left: 12px; border-left: 1px solid var(--line); line-height: 1.3; }
   .square.on { background: var(--raised); color: var(--accent-ink); }
   .middle { flex: 1; display: flex; min-height: 0; }
-  .text { flex: 1; min-width: 0; overflow: hidden; }
+  .read { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .text { flex: 1; min-height: 0; overflow: hidden; }
+  .key, .sides { flex: none; min-height: 32px; border-bottom: 1px solid var(--line); }
+  .key { display: flex; align-items: center; justify-content: center; gap: 16px; }
+  .key span { display: flex; align-items: center; gap: 4px; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; }
+  .sides strong { padding: 7px 24px; }
+  .sides strong + strong { border-left: 1px solid var(--line); }
   aside { display: flex; flex-direction: column; flex: none; width: clamp(190px, 24vw, 260px); border-left: 1px solid var(--line); background: var(--panel); }
   h2 { padding: 12px 16px 6px; font-weight: 600; }
   ol { flex: 1; margin: 0; padding: 0 8px 8px; overflow-y: auto; list-style: none; }
@@ -114,16 +137,6 @@
   .when { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .count { display: flex; gap: 6px; flex: none; font-variant-numeric: tabular-nums; font-weight: 600; }
   li .cut { display: block; }
-  .strip { padding: 10px 14px 12px; border-top: 1px solid var(--line); background: var(--panel); }
-  .line { display: flex; align-items: center; gap: 6px; }
-  .track { flex: 1; }
-  input { display: block; width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
-  .ticks { display: flex; justify-content: space-between; padding: 3px 7px 0; }
-  .ticks i { width: 2px; height: 5px; border-radius: 1px; background: var(--muted); }
-  .ticks .on { background: var(--accent); height: 7px; }
-  .ends { display: flex; justify-content: space-between; gap: 12px; padding: 4px 38px 0; }
-  .key, .key span { display: flex; align-items: center; gap: 4px; }
-  .key { gap: 16px; }
   .comes { color: var(--good); }
   .goes { color: var(--danger); }
 </style>

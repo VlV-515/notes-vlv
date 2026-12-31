@@ -18,7 +18,7 @@ export type Tab = 'general' | 'history' | 'locked' | 'quick' | 'files' | 'update
 /** Asking for the password, choosing the first one or another, and the recovery key. */
 export type VaultMode = 'open' | 'create' | 'change' | 'reset' | 'recovery';
 /** What the open note said before. `at` past the last one is now. */
-export interface Past { versions: Version[]; at: number; text: string; now: string }
+export interface Past { versions: Version[]; at: number; text: string; now: string; /** Two versions in a row, the first one at `from`. */ pair: { from: number; before: string; after: string } | null }
 export type Dialog =
   | { kind: 'folder'; folder: Folder | null; parent: string | null; then?: (id: string) => unknown }
   | { kind: 'settings'; tab: Tab }
@@ -36,8 +36,10 @@ class App {
   /** What the open note says now. */
   text = $state.raw('');
   past = $state.raw<Past | null>(null);
-  /** The list of changes beside the history. In a small window the text needs the room. */
-  changes = $state(typeof innerWidth === 'undefined' || innerWidth >= 1000);
+  /** The list of changes beside the history. */
+  changes = $state(true);
+  /** The history shows two versions side by side. */
+  split = $state(typeof document !== 'undefined' && localStorage.getItem('split') === 'yes');
   update = $state.raw<Update>({ phase: 'idle', version: null, notes: '', percent: 0, error: null });
   search = $state('');
   /** Several notes chosen at once. */
@@ -442,13 +444,22 @@ class App {
       }
     });
   }
+  setSplit(on: boolean) {
+    this.split = on;
+    localStorage.setItem('split', on ? 'yes' : 'no');
+    if (this.past) this.seeVersion(this.past.at);
+  }
   #turn = 0;
   async #see(versions: Version[], at: number) {
     const id = this.note!.id;
     const turn = ++this.#turn;
-    const text = versions[at] ? await api.version(id, versions[at].id) : this.text;
+    const read = async (at: number) => (versions[at] ? api.version(id, versions[at].id) : this.text);
+    const text = await read(at);
+    // What this version changed. Before the oldest one there is nothing: it goes with the next.
+    const from = Math.max(at - 1, 0);
+    const pair = this.split ? { from, before: await read(from), after: await read(from + 1) } : null;
     // Moving the slider fast asks for several. Only the last one counts.
-    if (this.note?.id === id && turn === this.#turn) this.past = { versions, at, text, now: this.text };
+    if (this.note?.id === id && turn === this.#turn) this.past = { versions, at, text, now: this.text, pair };
   }
   async restoreVersion() {
     const { note, past } = this;

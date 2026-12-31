@@ -284,7 +284,7 @@
       await click(row('Garden ideas'));
       await until('the change', () => text().includes('roses'));
       await click('History');
-      await until('the version', () => document.querySelector('.cm-gone, .cm-back') && document.querySelector('.strip'));
+      await until('the version', () => document.querySelector('.cm-gone, .cm-back') && document.querySelector('.read'));
       if (document.querySelector('.cm-editor').offsetHeight < 200) throw new Error('the version does not show');
       const places = await until('what changed', () => document.querySelector('aside .goes') && all('aside li button'));
       equal(places[0].getAttribute('aria-current'), 'false');
@@ -292,11 +292,16 @@
       await until('now', () => document.querySelector('.head strong').textContent === 'Now' && places[0].getAttribute('aria-current') === 'true');
       await click(places[1]);
       await until('the version again', () => document.querySelector('.cm-gone, .cm-back'));
+      await click('Side by side');
+      await until('two columns', () => all('.cm-mergeView .cm-editor').length === 2 && document.querySelector('.cm-merge-a .cm-changedText') && document.querySelector('.cm-merge-b .cm-changedText'));
+      equal(all('.sides strong')[1].textContent, 'Now');
+      await click('Side by side');
+      await until('one column', () => all('.read .cm-editor').length === 1);
       await click('Changes');
       if (document.querySelector('#changes-title')) throw new Error('the list did not close');
       await click('Changes');
       await click('Restore');
-      await until('the text from before', () => !document.querySelector('.strip') && text().includes('Lavender'));
+      await until('the text from before', () => !document.querySelector('.read') && text().includes('Lavender'));
       await menu('undo');
       await until('the change again', () => text().includes('roses'));
       await menu('redo');

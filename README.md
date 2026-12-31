@@ -21,7 +21,7 @@
 No account, no cloud and no telemetry. The app only asks GitHub for new versions, and you can turn
 that off. In English and Latin American Spanish, dark and light.
 
-<p align="center"><img src="docs/images/history-light.png" width="820" alt="The history of a note, with the list of its changes and a slider to go back"></p>
+<p align="center"><img src="docs/images/history-light.png" width="820" alt="The history of a note, with two versions side by side and the list of changes"></p>
 
 ## Good to know
 

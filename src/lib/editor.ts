@@ -2,7 +2,7 @@
 import { completionStatus } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, isolateHistory, redo, undo } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { presentableDiff } from '@codemirror/merge';
+import { MergeView, presentableDiff } from '@codemirror/merge';
 import { Compartment, EditorState, type Extension, Prec, type Transaction, type TransactionSpec } from '@codemirror/state';
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
 import { Decoration, EditorView, keymap, placeholder, WidgetType } from '@codemirror/view';
@@ -305,16 +305,31 @@ class Gone extends WidgetType {
   }
 }
 
+/** A text that cannot be changed. */
+const still = (id: string, label: string): Extension => [
+  reading, noteId.of(() => id), live, blocks(false), EditorState.readOnly.of(true), EditorView.editable.of(false),
+  EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
+];
+
+/** Two versions side by side, with the same lines at the same height. Returns how to take them away. */
+export function sideBySide(parent: HTMLElement, id: string, before: string, after: string, labels: [string, string]): () => void {
+  const view = new MergeView({
+    parent,
+    a: { doc: before, extensions: still(id, labels[0]) },
+    b: { doc: after, extensions: still(id, labels[1]) },
+  });
+  const [first] = view.chunks;
+  if (first) view.b.dispatch({ effects: EditorView.scrollIntoView(Math.min(first.fromB, view.b.state.doc.length), { y: 'center' }) });
+  return () => view.destroy();
+}
+
 /** Shows what a note said, with what would come back and what would go. Returns how to take it away. */
 export function compare(parent: HTMLElement, id: string, old: string, now: string, label: string): () => void {
   const parts = presentableDiff(old, now).flatMap(({ fromA, toA, fromB, toB }) => [
     ...(toB > fromB ? [Decoration.widget({ widget: new Gone(now.slice(fromB, toB)), side: -1 }).range(fromA)] : []),
     ...(toA > fromA ? [Decoration.mark({ tagName: 'ins', class: 'cm-back' }).range(fromA, toA)] : []),
   ]);
-  const extensions = [
-    reading, noteId.of(() => id), live, blocks(false), EditorState.readOnly.of(true), EditorView.editable.of(false),
-    EditorView.decorations.of(Decoration.set(parts, true)), EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
-  ];
+  const extensions = [still(id, label), EditorView.decorations.of(Decoration.set(parts, true))];
   // The first change comes into view: in a long note it may be far down.
   const scrollTo = parts[0] && EditorView.scrollIntoView(parts[0].from, { y: 'center' });
   const view = new EditorView({ parent, scrollTo, state: EditorState.create({ doc: old, extensions }) });

@@ -59,6 +59,20 @@
   .cm-gone { border-radius: 3px; background: color-mix(in srgb, var(--danger) 20%, transparent); text-decoration: line-through; white-space: pre-wrap; }
 }
 
+/* Two versions side by side. */
+.cm-mergeView {
+  height: 100%; overflow-y: auto;
+  .cm-mergeViewEditors { min-height: 100%; }
+  .cm-mergeViewEditor + .cm-mergeViewEditor { border-left: 1px solid var(--line); }
+  .cm-editor.cm-note .cm-content { max-width: 680px; padding: 24px 24px 60px; }
+  .cm-editor.cm-note .cm-gutters { border: 0; background: transparent; }
+  .cm-editor.cm-note.cm-merge-a { --side: var(--danger); }
+  .cm-editor.cm-note.cm-merge-b { --side: var(--good); }
+  .cm-editor.cm-note .cm-changedLine { background: color-mix(in srgb, var(--side) 9%, transparent); }
+  .cm-editor.cm-note .cm-changedText { border-radius: 3px; background: color-mix(in srgb, var(--side) 26%, transparent); }
+  .cm-editor.cm-note .cm-changedLineGutter { background: var(--side); }
+}
+
 /* Lists of the `/` menu, the links and the tags. */
 .cm-tooltip.cm-tooltip-autocomplete {
   padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--ink); box-shadow: 0 14px 40px #00000060;
